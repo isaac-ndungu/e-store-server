@@ -1781,7 +1781,9 @@ class ActiveListingCountTests(APITestCase):
         """A collection's count matches the products visitors can actually see."""
         from apps.collections.models import Collection, CollectionMembership
 
-        collection = Collection.objects.create(name="Cooling Deals", slug="cooling-deals")
+        collection = Collection.objects.create(
+            name="Cooling Deals", slug="cooling-deals"
+        )
         live = _make_product(
             name="Live Fridge",
             slug="live-collection-fridge",

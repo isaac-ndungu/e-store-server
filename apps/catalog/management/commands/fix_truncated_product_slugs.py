@@ -42,9 +42,7 @@ class Command(BaseCommand):
             return
 
         heading = "Applying" if apply_changes else "Dry run"
-        self.stdout.write(
-            f"{heading}: {len(changes)} product slug(s) need repair."
-        )
+        self.stdout.write(f"{heading}: {len(changes)} product slug(s) need repair.")
 
         applied = 0
         for product, old_slug, new_slug in changes:
@@ -64,5 +62,7 @@ class Command(BaseCommand):
             )
         else:
             self.stdout.write(
-                self.style.WARNING("No changes written. Re-run with --apply to persist.")
+                self.style.WARNING(
+                    "No changes written. Re-run with --apply to persist."
+                )
             )
