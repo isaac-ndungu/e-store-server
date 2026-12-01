@@ -14,7 +14,9 @@ autocomplete.
 import hashlib
 
 from django.db.models import Count, Prefetch, Q
+from django.http import HttpResponsePermanentRedirect
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, permissions
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -31,6 +33,7 @@ from apps.catalog.models import (
     PricingTier,
     Product,
     ProductImage,
+    ProductSlugRedirect,
     RelatedProduct,
 )
 from apps.catalog.search import (
@@ -78,6 +81,29 @@ from apps.core.permissions import IsStaffUser
 from apps.core.throttling import ClientIPScopedRateThrottle as ScopedRateThrottle
 
 # Public browse views
+
+
+def _product_slug_redirect_response(request, slug, url_name):
+    """Return a permanent redirect when ``slug`` is a retired product slug.
+
+    Args:
+        request: the incoming request, used to build an absolute target.
+        slug (str): the slug from the URL.
+        url_name (str): the route name to redirect to.
+
+    Returns:
+        HttpResponsePermanentRedirect | None: the redirect, or None when the
+            slug is current or unknown.
+    """
+    redirect = (
+        ProductSlugRedirect.objects.select_related("product")
+        .filter(old_slug=slug)
+        .first()
+    )
+    if redirect is None or redirect.product.slug == slug:
+        return None
+    target = reverse(url_name, kwargs={"slug": redirect.product.slug})
+    return HttpResponsePermanentRedirect(request.build_absolute_uri(target))
 
 
 def _hash_query_params(query_params):
@@ -191,12 +217,28 @@ class CategoryDetailView(generics.RetrieveAPIView):
             category = get_object_or_404(
                 Category.objects.filter(is_active=True)
                 .select_related("parent")
-                .annotate(product_count=Count("products"))
+                .annotate(
+                    product_count=Count(
+                        "products",
+                        filter=Q(
+                            products__is_active=True,
+                            products__is_discontinued=False,
+                        ),
+                    )
+                )
                 .prefetch_related(
                     Prefetch(
                         "children",
                         queryset=Category.objects.filter(is_active=True)
-                        .annotate(product_count=Count("products"))
+                        .annotate(
+                            product_count=Count(
+                                "products",
+                                filter=Q(
+                                    products__is_active=True,
+                                    products__is_discontinued=False,
+                                ),
+                            )
+                        )
                         .order_by("sort_order", "name"),
                     )
                 ),
@@ -418,16 +460,26 @@ class ProductDetailView(generics.RetrieveAPIView):
     serializer_class = ProductDetailSerializer
     lookup_field = "slug"
 
-    def get_object(self):
-        """Return the active product by slug, or 404."""
+    def get(self, request, *args, **kwargs):
+        """Fetch the current product, redirecting a retired slug if needed."""
         product = get_product_by_slug(
             self.kwargs["slug"], include_inactive=False, include_faqs=True
         )
         if product is None:
+            redirect = _product_slug_redirect_response(
+                request, self.kwargs["slug"], "api:catalog:product-detail"
+            )
+            if redirect is not None:
+                return redirect
             from django.http import Http404
 
             raise Http404
-        return product
+        self._product = product
+        return super().get(request, *args, **kwargs)
+
+    def get_object(self):
+        """Return the product fetched by ``get()``."""
+        return self._product
 
 
 class ProductPriceView(APIView):
@@ -470,6 +522,11 @@ class ProductPriceView(APIView):
             include_related=False,
         )
         if product is None:
+            redirect = _product_slug_redirect_response(
+                request, slug, "api:catalog:product-price"
+            )
+            if redirect is not None:
+                return redirect
             from django.http import Http404
 
             raise Http404

@@ -38,6 +38,7 @@ from apps.catalog.models import (
     Product,
     ProductFAQ,
     ProductImage,
+    ProductSlugRedirect,
     RelatedProduct,
 )
 from apps.social_proof.models import ProductViewEvent
@@ -1332,7 +1333,7 @@ class ProductAdminTests(APITestCase):
             URLS["admin_products"],
             {
                 "name": "Long Slug Product",
-                "slug": "a" * 51,
+                "slug": "a" * 71,
                 "sku": "LONG-SLUG-1",
                 "description": "d",
                 "price": "45000.00",
@@ -1729,6 +1730,96 @@ class ImageUploadTests(APITestCase):
             validate_image_upload(FakeFile())
 
 
+class ActiveListingCountTests(APITestCase):
+    """Public listing counts only include active, sellable products."""
+
+    def setUp(self):
+        cache.clear()
+        self.category = _make_category(name="Cooling", slug="cooling")
+        self.brand = _make_brand(name="Hisense", slug="hisense")
+
+    def test_category_and_brand_counts_skip_hidden_and_discontinued_products(self):
+        """Inactive and discontinued rows do not make an empty listing look stocked."""
+        _make_product(
+            name="Live Fridge",
+            slug="live-fridge",
+            sku="LIVE-1",
+            category=self.category,
+            brand=self.brand,
+        )
+        _make_product(
+            name="Hidden Fridge",
+            slug="hidden-fridge",
+            sku="HIDDEN-1",
+            category=self.category,
+            brand=self.brand,
+            is_active=False,
+        )
+        _make_product(
+            name="Old Fridge",
+            slug="old-fridge",
+            sku="OLD-1",
+            category=self.category,
+            brand=self.brand,
+            is_discontinued=True,
+        )
+
+        categories = self.client.get(URLS["categories"]).data
+        category_row = next(row for row in categories if row["id"] == self.category.id)
+        self.assertEqual(category_row["product_count"], 1)
+
+        detail = self.client.get(
+            reverse("api:catalog:category-detail", args=[self.category.slug])
+        )
+        self.assertEqual(detail.data["product_count"], 1)
+
+        brands = self.client.get(URLS["brands"]).data
+        brand_row = next(row for row in brands if row["id"] == self.brand.id)
+        self.assertEqual(brand_row["product_count"], 1)
+
+    def test_collection_count_and_products_use_the_same_active_filter(self):
+        """A collection's count matches the products visitors can actually see."""
+        from apps.collections.models import Collection, CollectionMembership
+
+        collection = Collection.objects.create(name="Cooling Deals", slug="cooling-deals")
+        live = _make_product(
+            name="Live Fridge",
+            slug="live-collection-fridge",
+            sku="LIVE-COLL-1",
+            category=self.category,
+            brand=self.brand,
+        )
+        hidden = _make_product(
+            name="Hidden Fridge",
+            slug="hidden-collection-fridge",
+            sku="HIDDEN-COLL-1",
+            category=self.category,
+            brand=self.brand,
+            is_active=False,
+        )
+        old = _make_product(
+            name="Old Fridge",
+            slug="old-collection-fridge",
+            sku="OLD-COLL-1",
+            category=self.category,
+            brand=self.brand,
+            is_discontinued=True,
+        )
+        CollectionMembership.objects.create(collection=collection, product=live)
+        CollectionMembership.objects.create(collection=collection, product=hidden)
+        CollectionMembership.objects.create(collection=collection, product=old)
+
+        response = self.client.get(
+            reverse("api:collections:collection-detail", args=[collection.slug])
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["product_count"], 1)
+        self.assertEqual(
+            [row["slug"] for row in response.data["products"]["results"]],
+            [live.slug],
+        )
+
+
 class SlugServiceTests(APITestCase):
     """Exercises the unique-slug generation helper."""
 
@@ -1744,7 +1835,10 @@ class SlugServiceTests(APITestCase):
         """Long names are truncated before the uniqueness suffix is applied."""
         from apps.catalog.services import generate_unique_slug
 
-        name = "Signature SG-B219 2-in-1 Countertop Blender & Grinder Mill 500W"
+        name = (
+            "Signature SG-B219 2-in-1 Countertop Blender & Grinder Mill with "
+            "Stainless Steel Jar 500W"
+        )
         max_length = Product._meta.get_field("slug").max_length
         first = generate_unique_slug(Product(name=name), name)
         Product.objects.create(
@@ -1759,6 +1853,96 @@ class SlugServiceTests(APITestCase):
         self.assertLessEqual(len(first), max_length)
         self.assertLessEqual(len(second), max_length)
         self.assertNotEqual(first, second)
+        self.assertFalse(first.endswith("-"))
+        self.assertEqual(
+            first,
+            "signature-sg-b219-2-in-1-countertop-blender-grinder-mill-with",
+        )
+
+
+class ProductSlugRedirectTests(APITestCase):
+    """Exercises word-boundary slug repair and permanent old-slug redirects."""
+
+    def setUp(self):
+        cache.clear()
+        self.product = _make_product(
+            name="Hisense REF470DRZ 470L 4-Door No Frost Refrigerator",
+            slug="hisense-ref470drz-470l-4-door-no-frost-refrigerator",
+            sku="REF-470",
+        )
+
+    def test_slug_change_records_redirect_and_public_detail_redirects(self):
+        """Changing a product slug keeps the old detail URL working."""
+        from apps.catalog.services import update_product
+
+        old_slug = self.product.slug
+        update_product(self.product, slug="hisense-ref470drz-470l-fridge")
+
+        redirect = ProductSlugRedirect.objects.get(old_slug=old_slug)
+        self.assertEqual(redirect.product_id, self.product.pk)
+
+        response = self.client.get(
+            reverse("api:catalog:product-detail", args=[old_slug])
+        )
+        self.assertEqual(response.status_code, status.HTTP_301_MOVED_PERMANENTLY)
+        self.assertTrue(
+            response["Location"].endswith(
+                reverse(
+                    "api:catalog:product-detail",
+                    args=["hisense-ref470drz-470l-fridge"],
+                )
+            )
+        )
+
+    def test_price_endpoint_redirects_retired_slug(self):
+        """The price endpoint redirects to the live product's price URL."""
+        from apps.catalog.services import update_product
+
+        old_slug = self.product.slug
+        update_product(self.product, slug="hisense-ref470drz-fridge")
+
+        response = self.client.get(
+            reverse("api:catalog:product-price", args=[old_slug])
+        )
+        self.assertEqual(response.status_code, status.HTTP_301_MOVED_PERMANENTLY)
+        self.assertTrue(
+            response["Location"].endswith(
+                reverse(
+                    "api:catalog:product-price",
+                    args=["hisense-ref470drz-fridge"],
+                )
+            )
+        )
+
+    def test_command_is_dry_run_by_default_and_apply_is_idempotent(self):
+        """The repair command reports changes, then applies them only with --apply."""
+        from io import StringIO
+
+        from apps.catalog.services import legacy_truncated_slug
+
+        self.product.slug = legacy_truncated_slug(self.product.name)
+        self.product.save(update_fields=["slug"])
+        old_slug = self.product.slug
+
+        output = StringIO()
+        call_command("fix_truncated_product_slugs", stdout=output)
+        self.assertIn("Dry run", output.getvalue())
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.slug, old_slug)
+        self.assertFalse(ProductSlugRedirect.objects.exists())
+
+        output = StringIO()
+        call_command("fix_truncated_product_slugs", "--apply", stdout=output)
+        self.assertIn("Repaired 1 product slug", output.getvalue())
+        self.product.refresh_from_db()
+        self.assertNotEqual(self.product.slug, old_slug)
+        self.assertLessEqual(len(self.product.slug), 70)
+        self.assertFalse(self.product.slug.endswith("-"))
+        self.assertTrue(ProductSlugRedirect.objects.filter(old_slug=old_slug).exists())
+
+        output = StringIO()
+        call_command("fix_truncated_product_slugs", "--apply", stdout=output)
+        self.assertIn("No truncated product slugs found", output.getvalue())
 
 
 class ModelValidationTests(APITestCase):
@@ -2763,8 +2947,10 @@ class ProductDetailQueryTests(APITestCase):
             response = self.client.get(url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["category"]["name"], product.category.name)
-        # Product, tier prefetch, image prefetch, related products prefetch, FAQ prefetch, and discount query.
-        self.assertLessEqual(len(ctx.captured_queries), 6)
+        # Product, tier prefetch, image prefetch, related prefetch, FAQ
+        # prefetch, discount query, targeted related fallback, and popular
+        # fallback.
+        self.assertLessEqual(len(ctx.captured_queries), 8)
 
 
 class ProductPriceThrottleTests(APITestCase):

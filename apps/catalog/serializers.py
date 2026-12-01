@@ -46,7 +46,7 @@ class CategoryListSerializer(serializers.ModelSerializer):
         """
         if hasattr(obj, "product_count"):
             return obj.product_count
-        return obj.products.count()
+        return obj.products.filter(is_active=True, is_discontinued=False).count()
 
 
 class CategoryDetailSerializer(serializers.ModelSerializer):
@@ -84,7 +84,7 @@ class CategoryDetailSerializer(serializers.ModelSerializer):
         """
         if hasattr(obj, "product_count"):
             return obj.product_count
-        return obj.products.count()
+        return obj.products.filter(is_active=True, is_discontinued=False).count()
 
 
 class CategoryWriteSerializer(serializers.ModelSerializer):
@@ -211,7 +211,7 @@ class BrandListSerializer(serializers.ModelSerializer):
         """
         if hasattr(obj, "product_count"):
             return obj.product_count
-        return obj.products.count()
+        return obj.products.filter(is_active=True, is_discontinued=False).count()
 
 
 class BrandDetailSerializer(serializers.ModelSerializer):
@@ -243,7 +243,7 @@ class BrandDetailSerializer(serializers.ModelSerializer):
         """
         if hasattr(obj, "product_count"):
             return obj.product_count
-        return obj.products.count()
+        return obj.products.filter(is_active=True, is_discontinued=False).count()
 
 
 class BrandWriteSerializer(serializers.ModelSerializer):
@@ -788,7 +788,8 @@ class ProductDetailSerializer(serializers.ModelSerializer):
 
     Includes related products inline to avoid separate API calls during page
     render. The storefront renders related-product cards directly from this
-    payload without additional requests.
+    payload without additional requests; selection falls back beyond staff
+    curated links so sparse categories still show useful products.
     """
 
     category = ProductDetailCategorySerializer(read_only=True)
@@ -887,7 +888,11 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     def get_related_products(self, obj):
         """Return related products inline, pre-computed with effective prices.
 
-        Uses the prefetched ``related_from`` links to avoid extra queries.
+        Curated cross-links come first, followed by category, brand, parent
+        category, and finally best-performing catalog items. The selector
+        excludes the current product, inactive/discontinued rows, and
+        out-of-stock rows before serializing the same card shape used by
+        catalog listings.
 
         Args:
             obj (Product): the product instance.
@@ -895,17 +900,17 @@ class ProductDetailSerializer(serializers.ModelSerializer):
         Returns:
             list[dict]: the serialized related product cards.
         """
+        from apps.catalog.selectors import get_related_products
         from apps.promotions.services import get_effective_prices
 
-        links = list(obj.related_from.all())
-        if not links:
+        related = get_related_products(obj)
+        if not related:
             return []
-        related = [link.related_product for link in links]
         prices = get_effective_prices(related)
-        return RelatedProductDetailSerializer(
-            links,
+        return ProductListSerializer(
+            related,
             many=True,
-            context={**self.context, "related_prices": prices},
+            context={**self.context, "effective_prices": prices},
         ).data
 
     def get_json_ld(self, obj):
