@@ -103,7 +103,7 @@ def _product_slug_redirect_response(request, slug, url_name):
     if redirect is None or redirect.product.slug == slug:
         return None
     target = reverse(url_name, kwargs={"slug": redirect.product.slug})
-    return HttpResponsePermanentRedirect(request.build_absolute_uri(target))
+    return HttpResponsePermanentRedirect(target)
 
 
 def _hash_query_params(query_params):
