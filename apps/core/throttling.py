@@ -74,7 +74,7 @@ class ClientIPScopedRateThrottle(_ScopedRateThrottle):
     @classmethod
     def _is_internal_catalog_request(cls, request, view):
         """Validate the shared token and restrict its use to safe catalog reads."""
-        if request.method != "GET":
+        if request.method not in {"GET", "HEAD"}:
             return False
         if request.headers.get("Origin") is not None:
             return False

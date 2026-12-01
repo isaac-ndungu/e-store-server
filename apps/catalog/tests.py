@@ -1896,6 +1896,34 @@ class ProductSlugRedirectTests(APITestCase):
             )
         )
 
+    def test_head_redirects_retired_slug_without_a_response_body(self):
+        """HEAD checks return a redirect without rendering product data."""
+        from apps.catalog.services import update_product
+
+        old_slug = self.product.slug
+        update_product(self.product, slug="hisense-ref470drz-470l-4-door-fridge")
+
+        response = self.client.head(
+            reverse("api:catalog:product-detail", args=[old_slug])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_301_MOVED_PERMANENTLY)
+        self.assertTrue(
+            response["Location"].endswith(
+                "/products/hisense-ref470drz-470l-4-door-fridge/"
+            )
+        )
+        self.assertEqual(response.content, b"")
+
+    def test_head_for_current_product_has_no_response_body(self):
+        """HEAD checks for current products avoid serializing the detail payload."""
+        response = self.client.head(
+            reverse("api:catalog:product-detail", args=[self.product.slug])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.content, b"")
+
     def test_price_endpoint_redirects_retired_slug(self):
         """The price endpoint redirects to the live product's price URL."""
         from apps.catalog.services import update_product

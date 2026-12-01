@@ -266,6 +266,19 @@ class InternalRenderThrottleTests(SimpleTestCase):
                 self.assertTrue(throttle.allow_request(request, view))
                 self.assertEqual(throttle.get_rate(), "3000/min")
 
+    def test_internal_catalog_head_uses_internal_scope(self):
+        """Read-only HEAD checks with the server token use the internal budget."""
+        request = RequestFactory().head(
+            "/api/v1/products/example/",
+            REMOTE_ADDR="198.51.100.40",
+            HTTP_X_INTERNAL_TOKEN="test-internal-token",
+        )
+        request.user = AnonymousUser()
+        throttle = ClientIPScopedRateThrottle()
+        view = SimpleNamespace(throttle_scope="public_catalog")
+        self.assertTrue(throttle.allow_request(request, view))
+        self.assertEqual(throttle.get_rate(), "3000/min")
+
     def test_public_site_config_does_not_use_internal_scope(self):
         """The generic public scope stays unchanged outside catalog routes."""
         request = RequestFactory().get(
