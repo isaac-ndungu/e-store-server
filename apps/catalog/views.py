@@ -14,7 +14,7 @@ autocomplete.
 import hashlib
 
 from django.db.models import Count, Prefetch, Q
-from django.http import HttpResponsePermanentRedirect
+from django.http import Http404, HttpResponsePermanentRedirect
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from drf_spectacular.utils import extend_schema
@@ -461,7 +461,23 @@ class ProductDetailView(generics.RetrieveAPIView):
     lookup_field = "slug"
 
     def get(self, request, *args, **kwargs):
-        """Fetch the current product, redirecting a retired slug if needed."""
+        """Handle detail reads and lightweight HEAD checks for product slugs."""
+        if request.method == "HEAD":
+            slug = self.kwargs["slug"]
+            product_exists = Product.objects.filter(
+                slug=slug,
+                is_active=True,
+                is_discontinued=False,
+            ).exists()
+            if not product_exists:
+                redirect = _product_slug_redirect_response(
+                    request, slug, "api:catalog:product-detail"
+                )
+                if redirect is not None:
+                    return redirect
+                raise Http404
+            return Response(status=200)
+
         product = get_product_by_slug(
             self.kwargs["slug"], include_inactive=False, include_faqs=True
         )
@@ -471,8 +487,6 @@ class ProductDetailView(generics.RetrieveAPIView):
             )
             if redirect is not None:
                 return redirect
-            from django.http import Http404
-
             raise Http404
         self._product = product
         return super().get(request, *args, **kwargs)
