@@ -8,7 +8,7 @@ queries.
 
 from datetime import timedelta
 
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Case, Count, IntegerField, Prefetch, Q, Value, When
 from django.utils import timezone
 
 from apps.catalog.models import Brand, Category, Product, ProductImage, RelatedProduct
@@ -16,6 +16,9 @@ from apps.catalog.models import Brand, Category, Product, ProductImage, RelatedP
 # Popularity is measured over a rolling window so a product that was viewed
 # heavily once does not stay pinned to the top forever.
 POPULARITY_WINDOW_DAYS = 30
+
+# Related cards stay bounded so a detail page never renders an endless grid.
+RELATED_PRODUCTS_LIMIT = 8
 
 
 def get_active_categories():
@@ -31,7 +34,12 @@ def get_active_categories():
     return (
         Category.objects.filter(is_active=True)
         .select_related("parent")
-        .annotate(product_count=Count("products"))
+        .annotate(
+            product_count=Count(
+                "products",
+                filter=Q(products__is_active=True, products__is_discontinued=False),
+            )
+        )
         .order_by("sort_order", "name")
     )
 
@@ -47,7 +55,14 @@ def get_active_brands():
             ordered by name.
     """
     return (
-        Brand.objects.all().annotate(product_count=Count("products")).order_by("name")
+        Brand.objects.all()
+        .annotate(
+            product_count=Count(
+                "products",
+                filter=Q(products__is_active=True, products__is_discontinued=False),
+            )
+        )
+        .order_by("name")
     )
 
 
@@ -189,3 +204,135 @@ def order_by_popularity(queryset):
             filter=Q(view_events__created_at__gte=since),
         )
     ).order_by("-view_count", "-review_count", "-created_at")
+
+
+def _related_product_candidates(product):
+    """Return active, in-stock products that can fill a related grid.
+
+    Args:
+        product (Product): the product whose page is being rendered.
+
+    Returns:
+        QuerySet: active, non-discontinued products excluding the current
+            product and anything out of stock, with card relations loaded.
+    """
+    return (
+        Product.objects.filter(is_active=True, is_discontinued=False)
+        .exclude(pk=product.pk)
+        .exclude(stock_status="out_of_stock")
+        .select_related("category", "brand")
+        .prefetch_related(
+            Prefetch(
+                "images",
+                queryset=ProductImage.objects.filter(is_primary=True),
+                to_attr="primary_images",
+            )
+        )
+        .only(
+            "id",
+            "name",
+            "slug",
+            "sku",
+            "price",
+            "compare_at_price",
+            "stock_status",
+            "short_description",
+            "product_type",
+            "category_id",
+            "brand_id",
+            "is_active",
+            "is_featured",
+            "tax_class",
+            "average_rating",
+            "review_count",
+            "created_at",
+        )
+    )
+
+
+def _is_related_candidate(product):
+    """Return whether a curated link's target can appear in the related grid."""
+    return (
+        product.is_active
+        and not product.is_discontinued
+        and product.stock_status != "out_of_stock"
+    )
+
+
+def get_related_products(product, limit=RELATED_PRODUCTS_LIMIT):
+    """Return related products, preferring curated links over generated ones.
+
+    Selection order is curated cross-links, then products in the same
+    category, same brand, parent category (including siblings), and finally
+    the catalog's best-performing items. Candidates are always active,
+    not discontinued, not out of stock, and never include the current product.
+
+    Args:
+        product (Product): the product whose detail page is being rendered.
+        limit (int): maximum number of cards to return.
+
+    Returns:
+        list[Product]: related products in display order.
+    """
+    if limit <= 0:
+        return []
+
+    seen = {product.pk}
+    related = []
+
+    links = list(product.related_from.all())
+    for link in links:
+        candidate = link.related_product
+        if candidate.pk in seen or not _is_related_candidate(candidate):
+            continue
+        seen.add(candidate.pk)
+        related.append(candidate)
+        if len(related) >= limit:
+            return related
+
+    category_id = product.category_id
+    brand_id = product.brand_id
+    parent_id = product.category.parent_id if product.category_id else None
+
+    conditions = Q()
+    priorities = []
+    if category_id is not None:
+        conditions |= Q(category_id=category_id)
+        priorities.append(When(category_id=category_id, then=Value(0)))
+    if brand_id is not None:
+        conditions |= Q(brand_id=brand_id)
+        priorities.append(When(brand_id=brand_id, then=Value(1)))
+    if parent_id is not None:
+        parent_branch = Q(category_id=parent_id) | Q(category__parent_id=parent_id)
+        conditions |= parent_branch
+        priorities.append(When(parent_branch, then=Value(2)))
+
+    if conditions:
+        remaining = limit - len(related)
+        candidates = (
+            _related_product_candidates(product)
+            .filter(conditions)
+            .exclude(pk__in=seen)
+            .annotate(
+                related_priority=Case(
+                    *priorities,
+                    default=Value(3),
+                    output_field=IntegerField(),
+                )
+            )
+            .order_by("related_priority", "-is_featured", "-created_at", "pk")[
+                :remaining
+            ]
+        )
+        for candidate in candidates:
+            seen.add(candidate.pk)
+            related.append(candidate)
+
+    if len(related) < limit:
+        remaining = limit - len(related)
+        popular = order_by_popularity(
+            _related_product_candidates(product).exclude(pk__in=seen)
+        )[:remaining]
+        related.extend(popular)
+
+    return related

@@ -47,9 +47,9 @@ class CollectionSerializer(serializers.ModelSerializer):
         """Return the number of products currently in the collection.
 
         Prefers the ``product_count`` annotation added by the list selector
-        so list rendering fires no extra query or cache lookup per row.
-        Falls back to the cached membership length, then to a direct
-        count, when the annotation is absent.
+        so list rendering fires no extra query per row. Falls back to a
+        direct count of active, non-discontinued products when the
+        annotation is absent.
 
         Args:
             obj (Collection): the collection instance.
@@ -60,12 +60,10 @@ class CollectionSerializer(serializers.ModelSerializer):
         annotated = getattr(obj, "product_count", None)
         if annotated is not None:
             return annotated
-        from apps.collections import cache
-
-        pks = cache.get_cached_product_pks(obj.slug)
-        if pks is not None:
-            return len(pks)
-        return obj.memberships.count()
+        return obj.memberships.filter(
+            product__is_active=True,
+            product__is_discontinued=False,
+        ).count()
 
     def validate_name(self, value):
         """Normalise and lightly validate the display name.

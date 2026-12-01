@@ -23,6 +23,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.catalog import cache as catalog_cache
+from apps.catalog.constants import LEGACY_SLUG_MAX_LENGTH
 from apps.catalog.models import (
     Brand,
     Category,
@@ -31,6 +32,7 @@ from apps.catalog.models import (
     Product,
     ProductFAQ,
     ProductImage,
+    ProductSlugRedirect,
     RelatedProduct,
 )
 
@@ -41,12 +43,51 @@ MAX_ACTIVE_FACETS = 15
 # Slug generation
 
 
+def build_slug(value):
+    """Normalize text into a URL-safe slug without applying a length limit.
+
+    Args:
+        value (str): the source text (typically a name).
+
+    Returns:
+        str: the lowercased, hyphen-separated slug.
+    """
+    slug = slugify(unicodedata.normalize("NFKD", value))
+    slug = re.sub(r"[^\w\s-]", "", slug)
+    slug = re.sub(r"[-\s]+", "-", slug).strip("-")
+    return slug.lower()
+
+
+def truncate_slug(slug, max_length):
+    """Cut a slug at the nearest word boundary before ``max_length``.
+
+    A single long word with no usable boundary is hard-truncated so the
+    result still fits the model field. Trailing separators are removed.
+
+    Args:
+        slug (str): the normalized slug.
+        max_length (int | None): maximum allowed length, or None for no limit.
+
+    Returns:
+        str: the slug, shortened when needed.
+    """
+    if not max_length or len(slug) <= max_length:
+        return slug
+    cut = slug[:max_length]
+    boundary = cut.rfind("-")
+    if boundary > 0:
+        return cut[:boundary].rstrip("-")
+    return cut.rstrip("-")
+
+
 def generate_unique_slug(instance, value, slug_field="slug"):
     """Generate a URL-safe unique slug from ``value``.
 
     Strips accents, lowercases, replaces non-alphanumeric characters with
-    hyphens, truncates to the model field's maximum length, and appends a
-    numeric suffix if the slug already exists.
+    hyphens, truncates at a word boundary to the model field's maximum
+    length, and appends a numeric suffix if the slug already exists. Product
+    slugs also avoid every retired slug so old links keep redirecting to
+    exactly one live product.
 
     Args:
         instance: the model instance (excluded from uniqueness check on
@@ -57,14 +98,10 @@ def generate_unique_slug(instance, value, slug_field="slug"):
     Returns:
         str: a unique slug.
     """
-    slug = slugify(unicodedata.normalize("NFKD", value))
-    slug = re.sub(r"[^\w\s-]", "", slug)
-    slug = re.sub(r"[-\s]+", "-", slug).strip("-")
-    slug = slug.lower()
+    slug = build_slug(value)
 
     max_length = instance.__class__._meta.get_field(slug_field).max_length
-    if max_length:
-        slug = slug[:max_length].rstrip("-")
+    slug = truncate_slug(slug, max_length)
 
     base_slug = slug
     counter = 1
@@ -72,16 +109,63 @@ def generate_unique_slug(instance, value, slug_field="slug"):
     if instance.pk:
         queryset = queryset.exclude(pk=instance.pk)
 
-    while queryset.filter(**{slug_field: slug}).exists():
+    def slug_is_taken(candidate):
+        if queryset.filter(**{slug_field: candidate}).exists():
+            return True
+        return (
+            isinstance(instance, Product)
+            and ProductSlugRedirect.objects.filter(old_slug=candidate).exists()
+        )
+
+    while slug_is_taken(slug):
         suffix = f"-{counter}"
         if max_length:
-            prefix = base_slug[: max(max_length - len(suffix), 0)].rstrip("-")
+            prefix = truncate_slug(base_slug, max(max_length - len(suffix), 0))
             slug = f"{prefix}{suffix}"
         else:
             slug = f"{base_slug}-{counter}"
         counter += 1
 
     return slug
+
+
+def record_product_slug_redirect(product, old_slug):
+    """Store a retired product slug so public requests can permanently redirect.
+
+    Args:
+        product (Product): the product whose slug is changing.
+        old_slug (str): the slug that must keep resolving.
+
+    Returns:
+        ProductSlugRedirect | None: the stored redirect, or None when the slug
+            was empty or unchanged.
+
+    Raises:
+        ValidationError: if another product already owns that retired slug.
+    """
+    if not old_slug or old_slug == product.slug:
+        return None
+    redirect, created = ProductSlugRedirect.objects.get_or_create(
+        old_slug=old_slug,
+        defaults={"product": product},
+    )
+    if not created and redirect.product_id != product.pk:
+        raise ValidationError(
+            f"Slug {old_slug!r} is already reserved by another product redirect."
+        )
+    return redirect
+
+
+def legacy_truncated_slug(value):
+    """Return the old hard-truncated slug for a product name.
+
+    Args:
+        value (str): the product name.
+
+    Returns:
+        str: the slug the legacy 50-character generator would have produced.
+    """
+    return build_slug(value)[:LEGACY_SLUG_MAX_LENGTH].rstrip("-")
 
 
 # Category CRUD
@@ -241,6 +325,9 @@ def create_product(
 def update_product(product, **data):
     """Update a product's fields.
 
+    When the slug changes, the previous slug is recorded as a permanent
+    redirect in the same transaction so the product never loses its old URL.
+
     Args:
         product (Product): the product to update.
         **data: fields to update.
@@ -250,9 +337,13 @@ def update_product(product, **data):
     """
     if "name" in data and "slug" not in data:
         data["slug"] = generate_unique_slug(product, data["name"])
-    for field, value in data.items():
-        setattr(product, field, value)
-    product.save()
+    old_slug = product.slug
+    with transaction.atomic():
+        for field, value in data.items():
+            setattr(product, field, value)
+        if product.slug != old_slug:
+            record_product_slug_redirect(product, old_slug)
+        product.save()
     return product
 
 

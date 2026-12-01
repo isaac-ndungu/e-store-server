@@ -140,19 +140,189 @@ class ProductDetailRelatedProductsTests(APITestCase):
             self.assertIn("effective_price", item)
             self.assertIsNotNone(item["effective_price"])
 
-    def test_detail_with_no_related_products_returns_empty_list(self):
-        """A product without related links returns an empty list, not null."""
-        _make_product(
+    def test_detail_with_no_candidates_returns_empty_list(self):
+        """A product with no candidate left returns an empty list, not null."""
+        solo = _make_product(
             self.category,
             self.brand,
             name="Solo Appliance",
             slug="solo-appliance",
             sku="SOLO-001",
         )
+        Product.objects.exclude(pk=solo.pk).delete()
         url = reverse("api:catalog:product-detail", kwargs={"slug": "solo-appliance"})
         response = self.client.get(url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["related_products"], [])
+
+
+class RelatedProductFallbackTests(APITestCase):
+    """Exercises generated related products when curated links are sparse."""
+
+    def setUp(self):
+        cache.clear()
+        self.parent = _make_category(name="Appliances", slug="appliances")
+        self.category = _make_category(
+            name="Fridges", slug="fridges", parent=self.parent
+        )
+        self.sibling_category = _make_category(
+            name="Freezers", slug="freezers", parent=self.parent
+        )
+        self.other_category = _make_category(name="Kitchen", slug="kitchen")
+        self.brand = _make_brand(name="Hisense", slug="hisense")
+        self.other_brand = _make_brand(name="Samsung", slug="samsung")
+        self.current = _make_product(
+            self.category,
+            self.brand,
+            name="Current Fridge",
+            slug="current-fridge",
+            sku="CUR-001",
+        )
+
+    def _slugs(self, response):
+        return [item["slug"] for item in response.data["related_products"]]
+
+    def test_fallback_order_is_curated_category_brand_then_parent(self):
+        curated = _make_product(
+            self.other_category,
+            self.other_brand,
+            name="Curated Filter",
+            slug="curated-filter",
+            sku="CURATED-001",
+        )
+        same_category = _make_product(
+            self.category,
+            self.other_brand,
+            name="Same Category Fridge",
+            slug="same-category-fridge",
+            sku="CAT-001",
+        )
+        same_brand = _make_product(
+            self.other_category,
+            self.brand,
+            name="Same Brand Oven",
+            slug="same-brand-oven",
+            sku="BRAND-001",
+        )
+        parent_direct = _make_product(
+            self.parent,
+            self.other_brand,
+            name="Parent Category Appliance",
+            slug="parent-category-appliance",
+            sku="PARENT-001",
+        )
+        sibling = _make_product(
+            self.sibling_category,
+            self.other_brand,
+            name="Sibling Freezer",
+            slug="sibling-freezer",
+            sku="SIB-001",
+        )
+        RelatedProduct.objects.create(
+            product=self.current,
+            related_product=curated,
+            relation_type="accessory",
+            sort_order=0,
+        )
+
+        response = self.client.get(
+            reverse("api:catalog:product-detail", kwargs={"slug": self.current.slug})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        slugs = self._slugs(response)
+        self.assertEqual(slugs[0], curated.slug)
+        self.assertEqual(slugs[1], same_category.slug)
+        self.assertEqual(slugs[2], same_brand.slug)
+        self.assertIn(parent_direct.slug, slugs[3:5])
+        self.assertIn(sibling.slug, slugs[3:5])
+        self.assertNotIn(self.current.slug, slugs)
+
+    def test_fallback_excludes_out_of_stock_inactive_and_discontinued(self):
+        _make_product(
+            self.category,
+            self.brand,
+            name="Out of Stock",
+            slug="out-of-stock",
+            sku="OOS-001",
+            stock_status="out_of_stock",
+        )
+        _make_product(
+            self.category,
+            self.brand,
+            name="Inactive",
+            slug="inactive",
+            sku="INACTIVE-001",
+            is_active=False,
+        )
+        _make_product(
+            self.category,
+            self.brand,
+            name="Discontinued",
+            slug="discontinued",
+            sku="DISC-001",
+            is_discontinued=True,
+        )
+        available = _make_product(
+            self.category,
+            self.brand,
+            name="Available",
+            slug="available",
+            sku="AVAILABLE-001",
+        )
+
+        response = self.client.get(
+            reverse("api:catalog:product-detail", kwargs={"slug": self.current.slug})
+        )
+
+        self.assertEqual(self._slugs(response), [available.slug])
+
+    def test_fallback_is_capped_at_eight_products(self):
+        for index in range(12):
+            _make_product(
+                self.category,
+                self.brand,
+                name=f"Fridge {index}",
+                slug=f"fridge-{index}",
+                sku=f"FRIDGE-{index:03d}",
+            )
+
+        response = self.client.get(
+            reverse("api:catalog:product-detail", kwargs={"slug": self.current.slug})
+        )
+
+        self.assertEqual(len(self._slugs(response)), 8)
+
+    def test_uncategorized_product_falls_back_to_popular_items(self):
+        from apps.social_proof.models import ProductViewEvent
+
+        self.current.category = None
+        self.current.brand = None
+        self.current.save(update_fields=["category", "brand"])
+        popular = _make_product(
+            self.other_category,
+            self.other_brand,
+            name="Popular Kettle",
+            slug="popular-kettle",
+            sku="POP-001",
+        )
+        _make_product(
+            self.other_category,
+            self.other_brand,
+            name="Quiet Toaster",
+            slug="quiet-toaster",
+            sku="QUIET-001",
+        )
+        for index in range(3):
+            ProductViewEvent.objects.create(
+                product=popular, session_key=f"popular-{index}"
+            )
+
+        response = self.client.get(
+            reverse("api:catalog:product-detail", kwargs={"slug": self.current.slug})
+        )
+
+        self.assertEqual(self._slugs(response)[0], popular.slug)
 
 
 class ProductDetailJsonLdTests(APITestCase):

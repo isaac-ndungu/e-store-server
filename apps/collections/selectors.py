@@ -42,7 +42,14 @@ def list_collections(active_only=False, collection_type=None, display_location=N
         QuerySet: collections in display order.
     """
     queryset = Collection.objects.annotate(
-        product_count=Count("memberships", distinct=True)
+        product_count=Count(
+            "memberships",
+            distinct=True,
+            filter=Q(
+                memberships__product__is_active=True,
+                memberships__product__is_discontinued=False,
+            ),
+        )
     )
     if active_only:
         queryset = queryset.filter(is_active=True).filter(_in_window_filter())
@@ -113,7 +120,7 @@ def get_collection_products(collection):
         return Product.objects.none()
     preserved = Case(*[When(pk=pk, then=pos) for pos, pk in enumerate(pks)])
     return (
-        Product.objects.filter(pk__in=pks, is_active=True)
+        Product.objects.filter(pk__in=pks, is_active=True, is_discontinued=False)
         .select_related("category", "brand")
         .prefetch_related(
             Prefetch(

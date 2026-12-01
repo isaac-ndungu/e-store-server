@@ -14,6 +14,7 @@ from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import models
 from django.db.models.functions import Lower
 
+from apps.catalog.constants import SLUG_MAX_LENGTH
 from apps.catalog.validators import validate_image_upload, validate_pdf_upload
 
 
@@ -30,7 +31,7 @@ class Category(models.Model):
         "self", null=True, blank=True, on_delete=models.CASCADE, related_name="children"
     )
     name = models.CharField(max_length=255)
-    slug = models.SlugField(unique=True)
+    slug = models.SlugField(max_length=SLUG_MAX_LENGTH, unique=True)
     description = models.TextField(blank=True)
     image = models.ImageField(
         upload_to="categories/", blank=True, validators=[validate_image_upload]
@@ -66,7 +67,7 @@ class Brand(models.Model):
     """
 
     name = models.CharField(max_length=255)
-    slug = models.SlugField(unique=True)
+    slug = models.SlugField(max_length=SLUG_MAX_LENGTH, unique=True)
     logo = models.ImageField(
         upload_to="brands/", blank=True, validators=[validate_image_upload]
     )
@@ -142,7 +143,7 @@ class Product(models.Model):
         related_name="products",
     )
     name = models.CharField(max_length=255)
-    slug = models.SlugField(unique=True)
+    slug = models.SlugField(max_length=SLUG_MAX_LENGTH, unique=True)
     sku = models.CharField(max_length=100, unique=True)
     supplier_sku = models.CharField(max_length=100, blank=True)
     price = models.DecimalField(max_digits=12, decimal_places=2)
@@ -279,6 +280,28 @@ class Product(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class ProductSlugRedirect(models.Model):
+    """A retired product slug that permanently redirects to the live one.
+
+    Stores every old slug before a rename so existing links, search results,
+    and printed QR codes keep resolving. Deleting a product removes its
+    redirect rows with it.
+    """
+
+    product = models.ForeignKey(
+        Product, related_name="slug_redirects", on_delete=models.CASCADE
+    )
+    old_slug = models.SlugField(max_length=SLUG_MAX_LENGTH, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name_plural = "product slug redirects"
+
+    def __str__(self):
+        return f"{self.old_slug} -> {self.product.slug}"
 
 
 class ProductImage(models.Model):
