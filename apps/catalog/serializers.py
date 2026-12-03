@@ -70,6 +70,7 @@ class CategoryDetailSerializer(serializers.ModelSerializer):
             "sort_order",
             "children",
             "product_count",
+            "hidden_trust_badges",
         ]
         read_only_fields = ["id"]
 
@@ -119,8 +120,30 @@ class CategoryWriteSerializer(serializers.ModelSerializer):
             "is_active",
             "parent",
             "sort_order",
+            "hidden_trust_badges",
         ]
         read_only_fields = ["id"]
+
+    def validate_hidden_trust_badges(self, value):
+        """Reject trust-badge keys outside the supported set.
+
+        Args:
+            value: the submitted list of badge keys.
+
+        Returns:
+            list: the validated badge keys.
+
+        Raises:
+            serializers.ValidationError: when an unknown badge key is sent.
+        """
+        allowed = {"delivery", "trial", "support"}
+        if not isinstance(value, list) or any(
+            not isinstance(item, str) or item not in allowed for item in value
+        ):
+            raise serializers.ValidationError(
+                "Use badge keys: delivery, trial, support."
+            )
+        return list(dict.fromkeys(value))
 
     def validate_image(self, value):
         """Validate the uploaded image via the shared validator."""
@@ -688,7 +711,15 @@ class ProductDetailCategorySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Category
-        fields = ["id", "name", "slug", "image", "is_active", "parent"]
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "image",
+            "is_active",
+            "parent",
+            "hidden_trust_badges",
+        ]
         read_only_fields = fields
 
 
@@ -863,6 +894,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             "meta_title",
             "meta_description",
             "gtin",
+            "hidden_trust_badges",
             "pricing_tiers",
             "images",
             "faqs",
@@ -1089,8 +1121,30 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             "meta_title",
             "meta_description",
             "gtin",
+            "hidden_trust_badges",
         ]
         read_only_fields = ["id"]
+
+    def validate_hidden_trust_badges(self, value):
+        """Reject trust-badge keys outside the supported set.
+
+        Args:
+            value: the submitted list of badge keys.
+
+        Returns:
+            list: the validated badge keys.
+
+        Raises:
+            serializers.ValidationError: when an unknown badge key is sent.
+        """
+        allowed = {"delivery", "trial", "support"}
+        if not isinstance(value, list) or any(
+            not isinstance(item, str) or item not in allowed for item in value
+        ):
+            raise serializers.ValidationError(
+                "Use badge keys: delivery, trial, support."
+            )
+        return list(dict.fromkeys(value))
 
     def create(self, validated_data):
         """Create the product, generating a slug from the name if omitted.

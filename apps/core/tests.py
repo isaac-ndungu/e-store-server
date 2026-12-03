@@ -242,6 +242,101 @@ class SiteConfigUpdateEndpointTests(APITestCase):
         config = SiteConfig.objects.get()
         self.assertEqual(config.inquiry_response_promise, "We reply within 30 minutes.")
 
+    def test_site_config_exposes_empty_policy_defaults(self):
+        """Policy fields exist and stay blank until staff configure them."""
+        response = self.client.get(SITE_CONFIG_URL)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["return_policy_category"], "")
+        self.assertEqual(response.data["return_policy_country"], "")
+        self.assertIsNone(response.data["return_policy_days"])
+        self.assertEqual(response.data["shipping_nairobi_mode"], "")
+        self.assertIsNone(response.data["shipping_nairobi_rate"])
+        self.assertEqual(response.data["shipping_policy_summary"], "")
+
+    def test_staff_can_save_shipping_and_return_policy(self):
+        """A valid policy block round-trips, including country normalization."""
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.patch(
+            SITE_CONFIG_URL,
+            {
+                "return_policy_category": "finite_window",
+                "return_policy_days": 14,
+                "return_policy_method": "return_in_store",
+                "return_policy_fees": "free_return",
+                "return_policy_country": "ke",
+                "return_policy_summary": "Bring unused items back to the shop.",
+                "shipping_nairobi_mode": "free",
+                "shipping_rest_of_kenya_mode": "flat",
+                "shipping_rest_of_kenya_rate": "450.00",
+                "shipping_handling_days_min": 1,
+                "shipping_handling_days_max": 2,
+                "shipping_transit_days_min": 2,
+                "shipping_transit_days_max": 5,
+                "shipping_destination_country": "ke",
+                "shipping_policy_summary": "Nairobi delivery is free.",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        config = SiteConfig.objects.get()
+        self.assertEqual(config.return_policy_days, 14)
+        self.assertEqual(config.return_policy_country, "KE")
+        self.assertEqual(str(config.shipping_rest_of_kenya_rate), "450.00")
+        self.assertEqual(config.shipping_destination_country, "KE")
+
+        read_back = self.client.get(SITE_CONFIG_URL)
+        self.assertEqual(read_back.status_code, status.HTTP_200_OK)
+        self.assertEqual(read_back.data["return_policy_days"], 14)
+        self.assertEqual(read_back.data["shipping_rest_of_kenya_rate"], "450.00")
+        self.assertEqual(read_back.data["shipping_nairobi_mode"], "free")
+
+    def test_update_rejects_a_finite_window_without_days(self):
+        """A finite return window is incomplete without a positive day count."""
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.patch(
+            SITE_CONFIG_URL,
+            {"return_policy_category": "finite_window"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("return_policy_days", response.data["errors"])
+
+    def test_update_rejects_a_flat_shipping_rate_without_amount(self):
+        """Flat-rate delivery requires the amount customers would pay."""
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.patch(
+            SITE_CONFIG_URL,
+            {"shipping_nairobi_mode": "flat"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("shipping_nairobi_rate", response.data["errors"])
+
+    def test_update_rejects_inverted_day_ranges(self):
+        """Maximum dispatch or transit days cannot be below the minimum."""
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.patch(
+            SITE_CONFIG_URL,
+            {
+                "shipping_handling_days_min": 4,
+                "shipping_handling_days_max": 2,
+                "shipping_transit_days_min": 6,
+                "shipping_transit_days_max": 3,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_rejects_a_bad_policy_country(self):
+        """Country codes are normalized but must be two letters."""
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.patch(
+            SITE_CONFIG_URL,
+            {"return_policy_country": "Kenya"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_staff_can_partially_update_contact_facts(self):
         """A PATCH with one field leaves the other fields untouched."""
         self.client.force_authenticate(user=self.staff)

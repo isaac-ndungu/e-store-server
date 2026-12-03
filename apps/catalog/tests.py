@@ -134,6 +134,7 @@ def _make_category(**kwargs):
         is_active=kwargs.get("is_active", True),
         parent=kwargs.get("parent"),
         sort_order=kwargs.get("sort_order", 0),
+        hidden_trust_badges=kwargs.get("hidden_trust_badges", []),
     )
 
 
@@ -166,6 +167,7 @@ def _make_product(**kwargs):
         specs=kwargs.get("specs", {"capacity": "200L", "energy_rating": "A"}),
         price=kwargs.get("price", "45000.00"),
         stock_status=kwargs.get("stock_status", "in_stock"),
+        hidden_trust_badges=kwargs.get("hidden_trust_badges", []),
     )
 
 
@@ -1195,6 +1197,32 @@ class CategoryAdminTests(APITestCase):
         self.assertEqual(category.name, "New Name")
         self.assertEqual(category.sort_order, 7)
 
+    def test_admin_can_hide_category_trust_badges(self):
+        """A category can suppress named trust badges for its products."""
+        _login(self.client)
+        category = _make_category()
+        url = reverse("api:catalog:admin-category-detail", args=[category.pk])
+        response = self.client.patch(
+            url,
+            {"hidden_trust_badges": ["delivery", "support"]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        category.refresh_from_db()
+        self.assertEqual(category.hidden_trust_badges, ["delivery", "support"])
+
+    def test_admin_cannot_hide_unknown_category_trust_badge(self):
+        """Unknown badge keys are rejected instead of silently stored."""
+        _login(self.client)
+        category = _make_category()
+        url = reverse("api:catalog:admin-category-detail", args=[category.pk])
+        response = self.client.patch(
+            url,
+            {"hidden_trust_badges": ["delivery", "warranty"]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_admin_can_delete_category(self):
         """An admin can delete a category."""
         _login(self.client)
@@ -1367,6 +1395,52 @@ class ProductAdminTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         product.refresh_from_db()
         self.assertEqual(product.name, "Updated Fridge")
+
+    def test_admin_can_hide_product_trust_badges(self):
+        """A product can suppress named trust badges on its detail page."""
+        product = _make_product()
+        url = reverse("api:catalog:admin-product-detail", args=[product.pk])
+        response = self.client.patch(
+            url,
+            {"hidden_trust_badges": ["trial"]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        product.refresh_from_db()
+        self.assertEqual(product.hidden_trust_badges, ["trial"])
+
+    def test_admin_cannot_hide_unknown_product_trust_badge(self):
+        """Unknown badge keys are rejected instead of silently stored."""
+        product = _make_product()
+        url = reverse("api:catalog:admin-product-detail", args=[product.pk])
+        response = self.client.patch(
+            url,
+            {"hidden_trust_badges": ["delivery", "price"]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_admin_cannot_hide_non_string_product_trust_badge(self):
+        """Non-string badge entries are rejected instead of raising a server error."""
+        product = _make_product()
+        url = reverse("api:catalog:admin-product-detail", args=[product.pk])
+        response = self.client.patch(
+            url,
+            {"hidden_trust_badges": ["delivery", {"badge": "trial"}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_product_detail_exposes_hidden_trust_badges(self):
+        """The public detail response lets the storefront honor opt-outs."""
+        self.client.credentials()
+        category = _make_category(hidden_trust_badges=["support"])
+        product = _make_product(category=category, hidden_trust_badges=["delivery"])
+        url = reverse("api:catalog:product-detail", args=[product.slug])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["hidden_trust_badges"], ["delivery"])
+        self.assertEqual(response.data["category"]["hidden_trust_badges"], ["support"])
 
     def test_admin_can_delete_product(self):
         """An admin can delete a product."""

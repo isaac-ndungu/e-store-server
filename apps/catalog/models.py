@@ -40,6 +40,11 @@ class Category(models.Model):
     meta_description = models.TextField(blank=True)
     sort_order = models.PositiveIntegerField(default=0, db_index=True)
     is_active = models.BooleanField(default=True)
+    hidden_trust_badges = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Trust badges hidden for products in this category.",
+    )
 
     class Meta:
         verbose_name_plural = "categories"
@@ -225,6 +230,11 @@ class Product(models.Model):
     meta_title = models.CharField(max_length=255, blank=True)
     meta_description = models.TextField(blank=True)
     gtin = models.CharField(max_length=20, blank=True)
+    hidden_trust_badges = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Trust badges hidden on this product's detail page.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

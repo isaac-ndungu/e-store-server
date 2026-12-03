@@ -144,6 +144,20 @@ through the staff console. Both seed commands are idempotent and leave staff
 edits untouched. Catalogue data is intentionally empty: enter real categories,
 brands, and products through the staff console after launch.
 
+### Keeping return policy copy and enforcement in sync
+
+The canonical returns page body still contains fixed 7-day/Nairobi wording,
+while the new return policy fields in `SiteConfig` can advertise a different
+window, fee, or destination. When staff change those fields, also update the
+returns page text in the content console. `seed_policy_pages --update`
+refreshes the seeded bodies but overwrites staff edits, so only run it after
+reviewing the resulting content.
+
+The returns request service still enforces
+`SiteConfig.cooling_off_period_days`, not `return_policy_days`. Keep the two
+equal until the return settings are unified; otherwise the storefront can
+advertise a return window the API rejects.
+
 Load-test data can be removed from a development database without touching
 real rows:
 
