@@ -344,6 +344,7 @@ def update_product(product, **data):
         if product.slug != old_slug:
             record_product_slug_redirect(product, old_slug)
         product.save()
+        product.refresh_from_db()
     return product
 
 

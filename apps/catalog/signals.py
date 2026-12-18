@@ -53,6 +53,7 @@ def on_product_saved(sender, instance, **kwargs):
     catalog_cache.bump_category_generation()
     catalog_cache.bump_facet_generation()
     catalog_cache.bump_product_list_generation()
+    schedule_storefront_product_revalidation(instance.pk)
 
 
 @receiver(post_delete, sender=Product)

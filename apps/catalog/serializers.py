@@ -1125,6 +1125,22 @@ class ProductWriteSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id"]
 
+    def validate_price(self, value):
+        """Reject negative base prices on product writes.
+
+        Args:
+            value (Decimal): the submitted base price.
+
+        Returns:
+            Decimal: the validated non-negative price.
+
+        Raises:
+            serializers.ValidationError: when the price is negative.
+        """
+        if value < 0:
+            raise serializers.ValidationError("Price must be a non-negative number.")
+        return value
+
     def validate_hidden_trust_badges(self, value):
         """Reject trust-badge keys outside the supported set.
 
