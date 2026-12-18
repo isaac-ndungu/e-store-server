@@ -556,6 +556,8 @@ class ProductPriceView(APIView):
                     "sku": product.sku,
                     "price": pricing["price"],
                     "base_price": pricing["base_price"],
+                    "original_price": pricing["original_price"],
+                    "discount_percent": pricing["discount_percent"],
                     "discount": pricing["discount"],
                     "compare_at_price": (
                         str(product.compare_at_price)
@@ -650,6 +652,33 @@ class AdminProductListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         return get_all_products_admin()
 
+    def list(self, request, *args, **kwargs):
+        """Paginate admin products with batched effective-price context."""
+        from apps.promotions.services import get_effective_prices
+
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(
+                page,
+                many=True,
+                context={
+                    **self.get_serializer_context(),
+                    "effective_prices": get_effective_prices(page),
+                },
+            )
+            return self.get_paginated_response(serializer.data)
+        products = list(queryset)
+        serializer = self.get_serializer(
+            products,
+            many=True,
+            context={
+                **self.get_serializer_context(),
+                "effective_prices": get_effective_prices(products),
+            },
+        )
+        return Response(serializer.data)
+
 
 class AdminProductDetailView(generics.RetrieveUpdateDestroyAPIView):
     """Retrieve, update, or delete a product (admin only)."""
@@ -660,6 +689,33 @@ class AdminProductDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def get_queryset(self):
         return get_all_products_admin()
+
+    def list(self, request, *args, **kwargs):
+        """Paginate admin products with batched effective-price context."""
+        from apps.promotions.services import get_effective_prices
+
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(
+                page,
+                many=True,
+                context={
+                    **self.get_serializer_context(),
+                    "effective_prices": get_effective_prices(page),
+                },
+            )
+            return self.get_paginated_response(serializer.data)
+        products = list(queryset)
+        serializer = self.get_serializer(
+            products,
+            many=True,
+            context={
+                **self.get_serializer_context(),
+                "effective_prices": get_effective_prices(products),
+            },
+        )
+        return Response(serializer.data)
 
 
 class AdminProductFAQView(APIView):

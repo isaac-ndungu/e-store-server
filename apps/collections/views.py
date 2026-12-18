@@ -96,7 +96,17 @@ class CollectionDetailView(generics.RetrieveAPIView):
         paginator = PageNumberPagination()
         paginator.page_size = 20
         page = paginator.paginate_queryset(products, request)
-        product_serializer = ProductListSerializer(page, many=True)
+        from apps.promotions.services import get_effective_prices
+
+        page_items = list(page)
+        product_serializer = ProductListSerializer(
+            page_items,
+            many=True,
+            context={
+                **self.get_serializer_context(),
+                "effective_prices": get_effective_prices(page_items),
+            },
+        )
         products_payload = {
             "count": paginator.page.paginator.count,
             "next": paginator.get_next_link(),

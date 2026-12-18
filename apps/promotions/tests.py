@@ -956,3 +956,129 @@ class PublicApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertFalse(response.data["valid"])
         self.assertEqual(response.data["reason"], "Unknown coupon code.")
+
+
+class DisplayPricingHelperTests(APITestCase):
+    """Unit tests for the single-source-of-truth display pricing helper."""
+
+    def setUp(self):
+        cache.clear()
+
+    def test_no_discount(self):
+        """Products without compare_at_price or promotions return null display fields."""
+        from apps.promotions.services import get_display_price
+
+        product = _make_product(price="4000.00")
+        result = get_display_price(product)
+        self.assertEqual(result["price"], "4000.00")
+        self.assertIsNone(result["original_price"])
+        self.assertIsNone(result["discount_percent"])
+
+    def test_compare_at_only(self):
+        """Compare-at price higher than selling price computes original and percent."""
+        from apps.promotions.services import get_display_price
+
+        product = _make_product(price="4000.00")
+        product.compare_at_price = Decimal("5000.00")
+        product.save()
+        result = get_display_price(product)
+        self.assertEqual(result["price"], "4000.00")
+        self.assertEqual(result["original_price"], "5000.00")
+        self.assertEqual(result["discount_percent"], 20)
+
+    def test_promotion_only(self):
+        """An active automatic Discount uses product.price as original_price."""
+        from apps.promotions.services import get_display_price
+
+        product = _make_product(price="4000.00")
+        create_discount(
+            name="Promo 10%",
+            scope="product",
+            discount_type="percent",
+            value="10.00",
+            starts_at=timezone.now() - timedelta(days=1),
+            products=[product.pk],
+        )
+        result = get_display_price(product)
+        self.assertEqual(result["price"], "3600.00")
+        self.assertEqual(result["original_price"], "4000.00")
+        self.assertEqual(result["discount_percent"], 10)
+
+    def test_compare_at_and_promotion_combined(self):
+        """When both exist, the larger reference is used against the effective price."""
+        from apps.promotions.services import get_display_price
+
+        product = _make_product(price="4000.00")
+        product.compare_at_price = Decimal("5000.00")
+        product.save()
+        create_discount(
+            name="Promo 10%",
+            scope="product",
+            discount_type="percent",
+            value="10.00",
+            starts_at=timezone.now() - timedelta(days=1),
+            products=[product.pk],
+        )
+        result = get_display_price(product)
+        self.assertEqual(result["price"], "3600.00")
+        self.assertEqual(result["original_price"], "5000.00")
+        self.assertEqual(result["discount_percent"], 28)
+
+    def test_compare_at_below_price_ignored(self):
+        """A compare_at_price below or equal to effective price is ignored."""
+        from apps.promotions.services import get_display_price
+
+        product = _make_product(price="4000.00")
+        product.compare_at_price = Decimal("3000.00")
+        product.save()
+        result = get_display_price(product)
+        self.assertEqual(result["price"], "4000.00")
+        self.assertIsNone(result["original_price"])
+        self.assertIsNone(result["discount_percent"])
+
+    def test_rounding_and_sub_one_percent_hidden(self):
+        """Percentages round half-up, <1% hides discount_percent, and >99% caps at 99."""
+        from apps.promotions.services import compute_discount_display
+
+        orig, pct = compute_discount_display("47990.00", "47990.00", "52990.00")
+        self.assertEqual(orig, "52990.00")
+        self.assertEqual(pct, 9)
+
+        orig_small, pct_small = compute_discount_display(
+            "9990.00", "9990.00", "10000.00"
+        )
+        self.assertEqual(orig_small, "10000.00")
+        self.assertIsNone(pct_small)
+
+        orig_full, pct_full = compute_discount_display("0.00", "5000.00", None)
+        self.assertEqual(orig_full, "5000.00")
+        self.assertEqual(pct_full, 99)
+
+    def test_batch_display_prices_query_bound(self):
+        """Batched display pricing avoids N+1 queries across multiple products."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from apps.promotions.services import get_display_prices
+
+        products = [
+            _make_product(
+                name=f"Batch {i}",
+                slug=f"batch-{i}",
+                sku=f"BATCH-{i}",
+                price="5000.00",
+            )
+            for i in range(6)
+        ]
+        create_discount(
+            name="Batch Promo",
+            scope="sitewide",
+            discount_type="percent",
+            value="10.00",
+            starts_at=timezone.now() - timedelta(days=1),
+        )
+        cache.clear()
+        with CaptureQueriesContext(connection) as ctx:
+            result = get_display_prices(products)
+        self.assertEqual(len(result), 6)
+        self.assertLessEqual(len(ctx.captured_queries), 4)

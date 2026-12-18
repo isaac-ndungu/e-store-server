@@ -45,36 +45,43 @@ def on_discount_deleted(sender, instance, **kwargs):
 
 
 def _product_price_changed(instance):
-    """Return whether a product save changes its price.
+    """Return whether a product save changes its price or compare_at_price.
 
     Fired from ``pre_save``, where the database still holds the prior row: a
-    new product or a row whose stored price differs from the instance's price
-    is a change that must refresh cached prices.
+    new product or a row whose stored ``price`` or ``compare_at_price`` differs
+    from the instance's values must refresh cached prices and storefront ISR.
 
     Args:
         instance (Product): the product being saved.
 
     Returns:
-        bool: True when the price changed or the product is new.
+        bool: True when price or compare_at_price changed or the product is new.
     """
     if instance.pk is None:
         return True
     previous = (
-        Product.objects.filter(pk=instance.pk).values_list("price", flat=True).first()
+        Product.objects.filter(pk=instance.pk)
+        .values_list("price", "compare_at_price")
+        .first()
     )
-    return previous != instance.price
+    return previous != (instance.price, instance.compare_at_price)
 
 
 @receiver(pre_save, sender=Product)
 def on_product_saved(sender, instance, **kwargs):
-    """Invalidate effective prices when a product's price is about to change.
+    """Invalidate effective prices and storefront cache when price fields change.
 
     Bundle price invalidation on a product change is handled by the bundles
     app's own signals, which already track which bundles reference the
-    product; here only the generation is bumped so effective prices refresh.
+    product; here the discount generation is bumped and storefront product
+    revalidation is queued so stale prices or compare-at badges are cleared.
     """
     if _product_price_changed(instance):
         promotions_cache.bump_discount_generation()
+        if instance.pk is not None:
+            from apps.catalog.tasks import schedule_storefront_product_revalidation
+
+            schedule_storefront_product_revalidation(instance.pk)
 
 
 @receiver(post_delete, sender=Product)

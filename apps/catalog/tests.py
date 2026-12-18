@@ -851,6 +851,8 @@ class ProductSuggestionTests(APITestCase):
                 "slug",
                 "price",
                 "effective_price",
+                "original_price",
+                "discount_percent",
                 "compare_at_price",
                 "primary_image",
                 "brand_name",
@@ -3366,3 +3368,236 @@ class StorefrontRevalidationHookTests(TestCase):
             ):
                 self.assertFalse(revalidate_storefront_product(self.product.pk))
             self.assertIsNone(cache.get(self.lock_key))
+
+
+class DiscountDisplayCatalogTests(APITestCase):
+    """Tests for compare_at_price validation, serialization, and cache refresh."""
+
+    def setUp(self):
+        cache.clear()
+        self.category = Category.objects.create(name="Washers", slug="washers")
+        self.brand = Brand.objects.create(name="LG", slug="lg")
+        self.product = Product.objects.create(
+            name="Front Load Washer",
+            slug="front-load-washer",
+            sku="DD-WASH-1",
+            category=self.category,
+            brand=self.brand,
+            price=Decimal("48000.00"),
+            description="Test washer",
+            is_active=True,
+        )
+        self.staff = User.objects.create_user(
+            username="staff-discount",
+            email="staff-discount@example.com",
+            password="pass",
+            is_staff=True,
+        )
+
+    def test_compare_at_price_validation_and_clearing(self):
+        """Write serializer rejects compare_at_price <= price or < 0 and allows clearing."""
+        self.client.force_authenticate(user=self.staff)
+        create_url = URLS["admin_products"]
+
+        bad_low = self.client.post(
+            create_url,
+            {
+                "name": "Bad Low",
+                "sku": "DD-BAD-LOW",
+                "price": "4000.00",
+                "compare_at_price": "3000.00",
+                "description": "Test",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_low.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("compare_at_price", bad_low.data["errors"])
+
+        bad_equal = self.client.post(
+            create_url,
+            {
+                "name": "Bad Equal",
+                "sku": "DD-BAD-EQ",
+                "price": "4000.00",
+                "compare_at_price": "4000.00",
+                "description": "Test",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_equal.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("compare_at_price", bad_equal.data["errors"])
+
+        bad_neg = self.client.post(
+            create_url,
+            {
+                "name": "Bad Neg",
+                "sku": "DD-BAD-NEG",
+                "price": "4000.00",
+                "compare_at_price": "-100.00",
+                "description": "Test",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_neg.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("compare_at_price", bad_neg.data["errors"])
+
+        ok_create = self.client.post(
+            create_url,
+            {
+                "name": "Valid Discount Product",
+                "sku": "DD-OK-1",
+                "price": "4000.00",
+                "compare_at_price": "5000.00",
+                "description": "Test",
+            },
+            format="json",
+        )
+        self.assertEqual(ok_create.status_code, status.HTTP_201_CREATED)
+        product_id = ok_create.data["id"]
+        self.assertEqual(ok_create.data["compare_at_price"], "5000.00")
+
+        detail_url = reverse("api:catalog:admin-product-detail", args=[product_id])
+        bad_raise_price = self.client.patch(
+            detail_url, {"price": "5500.00"}, format="json"
+        )
+        self.assertEqual(bad_raise_price.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("compare_at_price", bad_raise_price.data["errors"])
+
+        clear_res = self.client.patch(
+            detail_url, {"compare_at_price": ""}, format="json"
+        )
+        self.assertEqual(clear_res.status_code, status.HTTP_200_OK)
+        self.assertIsNone(clear_res.data["compare_at_price"])
+
+    def test_multi_section_patch_persists_compare_at_price(self):
+        """Sequential section PATCHes do not overwrite compare_at_price."""
+        self.client.force_authenticate(user=self.staff)
+        detail_url = reverse("api:catalog:admin-product-detail", args=[self.product.pk])
+
+        res_commercial = self.client.patch(
+            detail_url,
+            {
+                "price": "4000.00",
+                "compare_at_price": "5000.00",
+                "stock_status": "in_stock",
+            },
+            format="json",
+        )
+        self.assertEqual(res_commercial.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_commercial.data["compare_at_price"], "5000.00")
+
+        res_content = self.client.patch(
+            detail_url,
+            {"short_description": "Updated short copy"},
+            format="json",
+        )
+        self.assertEqual(res_content.status_code, status.HTTP_200_OK)
+
+        res_seo = self.client.patch(
+            detail_url,
+            {"meta_title": "Washer SEO Title"},
+            format="json",
+        )
+        self.assertEqual(res_seo.status_code, status.HTTP_200_OK)
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.price, Decimal("4000.00"))
+        self.assertEqual(self.product.compare_at_price, Decimal("5000.00"))
+        self.assertEqual(self.product.short_description, "Updated short copy")
+        self.assertEqual(self.product.meta_title, "Washer SEO Title")
+
+    def test_public_endpoints_expose_discount_display_fields(self):
+        """List, detail, and price endpoints expose original_price and discount_percent."""
+        self.product.price = Decimal("4000.00")
+        self.product.compare_at_price = Decimal("5000.00")
+        self.product.save()
+
+        list_res = self.client.get(URLS["products"])
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        row = next(
+            r for r in list_res.data["results"] if r["slug"] == self.product.slug
+        )
+        self.assertEqual(row["effective_price"], "4000.00")
+        self.assertEqual(row["original_price"], "5000.00")
+        self.assertEqual(row["discount_percent"], 20)
+
+        detail_url = reverse("api:catalog:product-detail", args=[self.product.slug])
+        detail_res = self.client.get(detail_url)
+        self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_res.data["original_price"], "5000.00")
+        self.assertEqual(detail_res.data["discount_percent"], 20)
+        self.assertEqual(detail_res.data["json_ld"]["offers"]["price"], "4000.00")
+
+        price_url = reverse("api:catalog:product-price", args=[self.product.slug])
+        price_res = self.client.get(price_url)
+        self.assertEqual(price_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(price_res.data["product"]["price"], "4000.00")
+        self.assertEqual(price_res.data["product"]["original_price"], "5000.00")
+        self.assertEqual(price_res.data["product"]["discount_percent"], 20)
+
+    def test_compare_at_change_refreshes_caches_and_revalidates(self):
+        """Changing compare_at_price busts list/suggestion/effective caches."""
+        from unittest.mock import patch
+
+        list_url = URLS["products"]
+        suggest_url = URLS["suggestions"]
+        self.client.get(list_url)
+        self.client.get(suggest_url, {"q": "washer"})
+
+        with patch(
+            "apps.catalog.tasks.schedule_storefront_product_revalidation"
+        ) as revalidate_mock:
+            self.product.compare_at_price = Decimal("60000.00")
+            self.product.save()
+
+        self.assertGreaterEqual(revalidate_mock.call_count, 1)
+        revalidate_mock.assert_any_call(self.product.pk)
+
+        list_after = self.client.get(list_url)
+        row = next(
+            r for r in list_after.data["results"] if r["slug"] == self.product.slug
+        )
+        self.assertEqual(row["original_price"], "60000.00")
+        self.assertEqual(row["discount_percent"], 20)
+
+        suggest_after = self.client.get(suggest_url, {"q": "washer"})
+        self.assertEqual(
+            suggest_after.data["products"][0]["original_price"], "60000.00"
+        )
+        self.assertEqual(suggest_after.data["products"][0]["discount_percent"], 20)
+
+    def test_product_list_batch_pricing_has_no_n_plus_one(self):
+        """Product list serializes discounted rows in constant query count."""
+        from datetime import timedelta
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+
+        from apps.promotions.models import Discount
+
+        for i in range(5):
+            Product.objects.create(
+                name=f"Batch Washer {i}",
+                slug=f"batch-washer-{i}",
+                sku=f"DD-BATCH-{i}",
+                category=self.category,
+                brand=self.brand,
+                price=Decimal("4000.00"),
+                compare_at_price=Decimal("5000.00"),
+                description="Batch test",
+                is_active=True,
+            )
+        Discount.objects.create(
+            name="List Sale",
+            scope="sitewide",
+            discount_type="percent",
+            value=Decimal("10.00"),
+            starts_at=timezone.now() - timedelta(days=1),
+        )
+        cache.clear()
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.client.get(URLS["products"])
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res.data["results"]), 6)
+        self.assertLessEqual(len(ctx.captured_queries), 12)

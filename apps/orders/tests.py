@@ -128,6 +128,17 @@ class IntakeOrderTests(APITestCase):
         item = order.items.get()
         self.assertEqual(item.unit_price, Decimal("4500.00"))
 
+    def test_intake_ignores_compare_at_price_and_charges_effective(self):
+        """Order totals charge the effective price even when compare_at_price is set."""
+        product = _make_product(price="4000.00")
+        product.compare_at_price = Decimal("5000.00")
+        product.save()
+        order = _place_intake_order(product, staff=self.staff, quantity=2)
+        item = order.items.get()
+        self.assertEqual(item.unit_price, Decimal("4000.00"))
+        self.assertEqual(item.total_price, Decimal("8000.00"))
+        self.assertEqual(order.subtotal, Decimal("8000.00"))
+
     def test_intake_needs_no_stock_rows(self):
         """Creation succeeds with no stock tracking behind the product."""
         order = _place_intake_order(self.product, staff=self.staff, quantity=3)
