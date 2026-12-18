@@ -10,6 +10,7 @@ rounding errors in price and discount calculations.
 """
 
 from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVectorField
 from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.db import models
 from django.db.models.functions import Lower
@@ -52,6 +53,11 @@ class Category(models.Model):
         indexes = [
             models.Index(fields=["slug"], name="cat_slug_idx"),
             models.Index(fields=["is_active"], name="cat_active_idx"),
+            GinIndex(
+                name="cat_name_trgm_idx",
+                fields=["name"],
+                opclasses=["gin_trgm_ops"],
+            ),
         ]
         constraints = [
             models.CheckConstraint(
@@ -83,6 +89,11 @@ class Brand(models.Model):
         ordering = ["name"]
         indexes = [
             models.Index(fields=["slug"], name="brand_slug_idx"),
+            GinIndex(
+                name="brand_name_trgm_idx",
+                fields=["name"],
+                opclasses=["gin_trgm_ops"],
+            ),
         ]
 
     def __str__(self):
@@ -235,11 +246,12 @@ class Product(models.Model):
         blank=True,
         help_text="Trust badges hidden on this product's detail page.",
     )
+    search_vector = SearchVectorField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["-created_at"]
+        ordering = ["-created_at", "-id"]
         indexes = [
             models.Index(fields=["slug"], name="prod_slug_idx"),
             models.Index(fields=["sku"], name="prod_sku_idx"),
@@ -285,6 +297,21 @@ class Product(models.Model):
                 name="prod_desc_trgm_idx",
                 fields=["description"],
                 opclasses=["gin_trgm_ops"],
+            ),
+            GinIndex(
+                name="prod_search_vec_gin_idx",
+                fields=["search_vector"],
+            ),
+            GinIndex(
+                name="prod_model_num_trgm_idx",
+                fields=["manufacturer_model_number"],
+                opclasses=["gin_trgm_ops"],
+            ),
+            models.Index(fields=["supplier_sku"], name="prod_supplier_sku_idx"),
+            models.Index(fields=["barcode"], name="prod_barcode_idx"),
+            models.Index(fields=["gtin"], name="prod_gtin_idx"),
+            models.Index(
+                fields=["manufacturer_model_number"], name="prod_model_num_idx"
             ),
         ]
 
