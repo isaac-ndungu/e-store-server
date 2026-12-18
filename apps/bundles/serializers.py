@@ -163,6 +163,8 @@ class BundlePriceSerializer(serializers.ModelSerializer):
     regular_price = serializers.CharField(read_only=True)
     discount = serializers.CharField(read_only=True)
     price = serializers.CharField(read_only=True)
+    original_price = serializers.CharField(read_only=True, allow_null=True)
+    discount_percent = serializers.IntegerField(read_only=True, allow_null=True)
 
     class Meta:
         model = Bundle
@@ -175,5 +177,7 @@ class BundlePriceSerializer(serializers.ModelSerializer):
             "regular_price",
             "discount",
             "price",
+            "original_price",
+            "discount_percent",
         ]
         read_only_fields = fields

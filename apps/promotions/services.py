@@ -180,6 +180,52 @@ def _best_discount_from(product, discounts):
     )
 
 
+def compute_discount_display(effective_price, base_price, compare_at_price=None):
+    """Return ``(original_price, discount_percent)`` for storefront display.
+
+    The original price is display-only and never affects charged amounts. It
+    prefers ``compare_at_price`` when it exceeds the effective price (or the
+    larger of ``compare_at_price`` and ``base_price`` when an automatic
+    discount also reduced the selling price), otherwise falling back to
+    ``base_price`` when a promotion lowered the effective price.
+
+    Args:
+        effective_price: the effective unit price actually charged.
+        base_price: the catalogue base price (``product.price``).
+        compare_at_price: optional reference price (``product.compare_at_price``).
+
+    Returns:
+        tuple[str | None, int | None]: ``(original_price, discount_percent)``
+            with ``original_price`` as a 2-decimal string and
+            ``discount_percent`` in ``1..99`` (or ``None`` when hidden).
+    """
+    effective = _money(effective_price).quantize(_PENNY, rounding=ROUND_HALF_UP)
+    base = _money(base_price).quantize(_PENNY, rounding=ROUND_HALF_UP)
+    compare_at = (
+        _money(compare_at_price).quantize(_PENNY, rounding=ROUND_HALF_UP)
+        if compare_at_price is not None
+        else None
+    )
+
+    if compare_at is not None and compare_at > effective:
+        original = max(compare_at, base) if effective < base else compare_at
+    elif effective < base:
+        original = base
+    else:
+        return None, None
+
+    if original <= Decimal("0.00"):
+        return None, None
+
+    raw_percent = ((original - effective) * _PERCENT_BASE) / original
+    percent = int(raw_percent.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    if percent < 1:
+        discount_percent = None
+    else:
+        discount_percent = min(percent, 99)
+    return str(original), discount_percent
+
+
 def get_effective_price(product, coupon=None, within_bundle=False):
     """Return the effective unit price of a product.
 
@@ -207,16 +253,44 @@ def get_effective_price(product, coupon=None, within_bundle=False):
     discounted, discount_data = _discount_price(product, within_bundle, base)
     coupon_savings = _coupon_adjustment(product, discounted, base, coupon)
     final_price = discounted - coupon_savings
+    original_price, discount_percent = compute_discount_display(
+        final_price, base, product.compare_at_price
+    )
     return {
         "product": product.pk,
         "base_price": str(base),
         "price": str(final_price),
+        "original_price": original_price,
+        "discount_percent": discount_percent,
         "discount": str(_discount_savings(base, final_price)),
         "discount_type": discount_data.get("discount_type"),
         "discount_name": discount_data.get("discount_name"),
         "badge_text": discount_data.get("badge_text"),
         "coupon_discount": str(coupon_savings),
         "within_bundle": within_bundle,
+    }
+
+
+def get_display_price(product, coupon=None, within_bundle=False):
+    """Return display pricing ``{price, original_price, discount_percent}`` for one product."""
+    effective = get_effective_price(product, coupon=coupon, within_bundle=within_bundle)
+    return {
+        "price": effective["price"],
+        "original_price": effective["original_price"],
+        "discount_percent": effective["discount_percent"],
+    }
+
+
+def get_display_prices(products):
+    """Return batched display pricing keyed by product id without N+1 queries."""
+    effective_map = get_effective_prices(products)
+    return {
+        product_id: {
+            "price": data["price"],
+            "original_price": data["original_price"],
+            "discount_percent": data["discount_percent"],
+        }
+        for product_id, data in effective_map.items()
     }
 
 
@@ -287,10 +361,15 @@ def get_effective_prices(products):
 
 def _effective_price_result(product, base_price, price, metadata):
     """Build the public price payload shared by single and batch reads."""
+    original_price, discount_percent = compute_discount_display(
+        price, base_price, product.compare_at_price
+    )
     return {
         "product": product.pk,
         "base_price": str(base_price),
         "price": str(price),
+        "original_price": original_price,
+        "discount_percent": discount_percent,
         "discount": str(_discount_savings(base_price, price)),
         "discount_type": metadata.get("discount_type"),
         "discount_name": metadata.get("discount_name"),

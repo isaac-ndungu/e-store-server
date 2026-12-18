@@ -39,6 +39,7 @@ from apps.catalog.models import (
 from apps.catalog.search import (
     expand_search_terms,
     filter_products_by_search,
+    get_did_you_mean,
     normalize_search_term,
     order_products_by_search,
 )
@@ -335,7 +336,9 @@ class ProductListView(generics.ListAPIView):
 
         queryset = self.filter_queryset(self.get_queryset())
         queryset = queryset.filter(validate_facet_params(request.query_params))
-        search_term = (request.query_params.get("search") or "").strip()
+        search_term = (
+            request.query_params.get("search") or request.query_params.get("q") or ""
+        ).strip()
         ordering = (request.query_params.get("ordering") or "").strip()
         if search_term:
             queryset = filter_products_by_search(queryset, search_term)
@@ -343,6 +346,10 @@ class ProductListView(generics.ListAPIView):
             queryset = order_by_popularity(queryset)
         elif search_term and not ordering:
             queryset = order_products_by_search(queryset, search_term)
+        elif ordering:
+            current_order = tuple(queryset.query.order_by)
+            if "id" not in current_order and "-id" not in current_order:
+                queryset = queryset.order_by(*current_order, "-id")
 
         page = self.paginate_queryset(queryset)
         if page is not None:
@@ -359,6 +366,10 @@ class ProductListView(generics.ListAPIView):
             facet_counts = compute_facet_counts(queryset)
             response = self.get_paginated_response(serializer.data)
             response.data["facets"] = facet_counts
+            if search_term and self.paginator.page.paginator.count == 0:
+                response.data["did_you_mean"] = get_did_you_mean(search_term)
+            else:
+                response.data["did_you_mean"] = None
             catalog_cache.cache_product_list_page(generation, query_hash, response.data)
             return response
 
@@ -413,7 +424,14 @@ class ProductSuggestionView(APIView):
         raw_query = (request.query_params.get("q") or "").strip()
         normalized = normalize_search_term(raw_query)
         if len(normalized) < 2:
-            return Response({"query": raw_query, "products": [], "categories": []})
+            return Response(
+                {
+                    "query": raw_query,
+                    "products": [],
+                    "categories": [],
+                    "did_you_mean": None,
+                }
+            )
 
         cached = catalog_cache.get_cached_suggestions(normalized)
         if cached is not None:
@@ -421,19 +439,22 @@ class ProductSuggestionView(APIView):
 
         products = list(
             order_products_by_search(
-                filter_products_by_search(get_product_list_queryset(), normalized),
-                normalized,
+                filter_products_by_search(get_product_list_queryset(), raw_query),
+                raw_query,
             )[:6]
         )
 
         category_query = Q()
-        for term in expand_search_terms(normalized):
+        for term in expand_search_terms(raw_query):
             category_query |= Q(name__icontains=term)
         categories = Category.objects.filter(category_query, is_active=True).order_by(
             "sort_order", "name"
         )[:4]
         from apps.promotions.services import get_effective_prices
 
+        did_you_mean = (
+            get_did_you_mean(raw_query) if not products and not categories else None
+        )
         payload = {
             "query": raw_query,
             "products": ProductSuggestionSerializer(
@@ -442,6 +463,7 @@ class ProductSuggestionView(APIView):
                 context={"effective_prices": get_effective_prices(products)},
             ).data,
             "categories": CategorySuggestionSerializer(categories, many=True).data,
+            "did_you_mean": did_you_mean,
         }
         catalog_cache.cache_suggestions(normalized, payload)
         return Response(payload)
@@ -556,6 +578,8 @@ class ProductPriceView(APIView):
                     "sku": product.sku,
                     "price": pricing["price"],
                     "base_price": pricing["base_price"],
+                    "original_price": pricing["original_price"],
+                    "discount_percent": pricing["discount_percent"],
                     "discount": pricing["discount"],
                     "compare_at_price": (
                         str(product.compare_at_price)
@@ -650,6 +674,33 @@ class AdminProductListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         return get_all_products_admin()
 
+    def list(self, request, *args, **kwargs):
+        """Paginate admin products with batched effective-price context."""
+        from apps.promotions.services import get_effective_prices
+
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(
+                page,
+                many=True,
+                context={
+                    **self.get_serializer_context(),
+                    "effective_prices": get_effective_prices(page),
+                },
+            )
+            return self.get_paginated_response(serializer.data)
+        products = list(queryset)
+        serializer = self.get_serializer(
+            products,
+            many=True,
+            context={
+                **self.get_serializer_context(),
+                "effective_prices": get_effective_prices(products),
+            },
+        )
+        return Response(serializer.data)
+
 
 class AdminProductDetailView(generics.RetrieveUpdateDestroyAPIView):
     """Retrieve, update, or delete a product (admin only)."""
@@ -660,6 +711,33 @@ class AdminProductDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def get_queryset(self):
         return get_all_products_admin()
+
+    def list(self, request, *args, **kwargs):
+        """Paginate admin products with batched effective-price context."""
+        from apps.promotions.services import get_effective_prices
+
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(
+                page,
+                many=True,
+                context={
+                    **self.get_serializer_context(),
+                    "effective_prices": get_effective_prices(page),
+                },
+            )
+            return self.get_paginated_response(serializer.data)
+        products = list(queryset)
+        serializer = self.get_serializer(
+            products,
+            many=True,
+            context={
+                **self.get_serializer_context(),
+                "effective_prices": get_effective_prices(products),
+            },
+        )
+        return Response(serializer.data)
 
 
 class AdminProductFAQView(APIView):

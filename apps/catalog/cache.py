@@ -265,14 +265,18 @@ def cache_product_list_page(generation, query_hash, payload):
 def _suggestion_key(normalized_term):
     """Return the cache key for one normalized suggestion query.
 
+    Scoped by the product-list generation so product, price, compare-at, and
+    discount changes immediately retire stale suggestion payloads.
+
     Args:
         normalized_term (str): the normalized search term.
 
     Returns:
         str: the cache key.
     """
+    generation = get_product_list_generation()
     digest = hashlib.sha1(normalized_term.encode()).hexdigest()
-    return f"catalog:suggestions:v{_SUGGESTION_CACHE_VERSION}:{digest}"
+    return f"catalog:suggestions:v{_SUGGESTION_CACHE_VERSION}:{generation}:{digest}"
 
 
 def get_cached_suggestions(normalized_term):

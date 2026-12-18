@@ -231,13 +231,21 @@ def _compute_bundle_price(bundle):
             }
         )
 
+    from apps.promotions.services import compute_discount_display
+
     discount = _discount_amount(bundle, effective_total)
+    final_price = effective_total - discount
+    original_price, discount_percent = compute_discount_display(
+        final_price, regular_total, None
+    )
 
     return {
         "slug": bundle.slug,
         "regular_price": str(regular_total),
         "discount": str(discount),
-        "price": str(effective_total - discount),
+        "price": str(final_price),
+        "original_price": original_price,
+        "discount_percent": discount_percent,
         "items": items_detail,
     }
 

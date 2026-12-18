@@ -39,6 +39,10 @@ class CartLineSerializer(serializers.Serializer):
     bundle_name = serializers.SerializerMethodField()
     quantity = serializers.IntegerField()
     unit_price = serializers.DecimalField(max_digits=12, decimal_places=2)
+    original_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, allow_null=True, required=False
+    )
+    discount_percent = serializers.IntegerField(allow_null=True, required=False)
     line_total = serializers.DecimalField(max_digits=12, decimal_places=2)
     added_at = serializers.DateTimeField(source="item.added_at")
 

@@ -9,10 +9,10 @@ membership from the Redis cache when warm so the storefront stays fast.
 
 from rest_framework import generics, permissions
 from rest_framework.exceptions import NotFound
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.catalog.serializers import ProductListSerializer
+from apps.catalog.views import CatalogPagination
 from apps.collections.models import Collection, CollectionMembership
 from apps.collections.selectors import (
     get_collection_by_slug,
@@ -93,10 +93,19 @@ class CollectionDetailView(generics.RetrieveAPIView):
         collection = self.get_object()
         serializer = self.get_serializer(collection)
         products = get_collection_products(collection)
-        paginator = PageNumberPagination()
-        paginator.page_size = 20
+        paginator = CatalogPagination()
         page = paginator.paginate_queryset(products, request)
-        product_serializer = ProductListSerializer(page, many=True)
+        from apps.promotions.services import get_effective_prices
+
+        page_items = list(page)
+        product_serializer = ProductListSerializer(
+            page_items,
+            many=True,
+            context={
+                **self.get_serializer_context(),
+                "effective_prices": get_effective_prices(page_items),
+            },
+        )
         products_payload = {
             "count": paginator.page.paginator.count,
             "next": paginator.get_next_link(),

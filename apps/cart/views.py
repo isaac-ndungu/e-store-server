@@ -67,6 +67,8 @@ def _cart_payload(cart):
             "bundle": entry["bundle"],
             "quantity": entry["quantity"],
             "unit_price": entry["unit_price"],
+            "original_price": entry["original_price"],
+            "discount_percent": entry["discount_percent"],
             "line_total": entry["line_total"],
             "item": entry["item"],
         }

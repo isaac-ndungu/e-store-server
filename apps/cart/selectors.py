@@ -77,17 +77,25 @@ def price_cart_lines(cart):
 
     Returns:
         tuple: ``(lines, subtotal)`` where lines is a list of dicts with
-            the item, product, bundle, quantity, unit price, and line
-            total, and subtotal is the Decimal sum of line totals.
+            the item, product, bundle, quantity, unit price, original
+            price, discount percentage, and line total, and subtotal is
+            the Decimal sum of line totals.
     """
-    from apps.promotions.services import get_effective_price
+    from apps.promotions.services import get_effective_price, get_effective_prices
+
+    cart_items = list(cart.items.all())
+    standalone_products = [
+        item.product for item in cart_items if item.bundle_id is None
+    ]
+    batched = get_effective_prices(standalone_products) if standalone_products else {}
 
     lines = []
     subtotal = Decimal("0.00")
-    for item in cart.items.all():
-        effective = get_effective_price(
-            item.product, within_bundle=item.bundle_id is not None
-        )
+    for item in cart_items:
+        if item.bundle_id is None:
+            effective = batched[item.product_id]
+        else:
+            effective = get_effective_price(item.product, within_bundle=True)
         unit_price = Decimal(effective["price"])
         line_total = unit_price * item.quantity
         subtotal += line_total
@@ -98,6 +106,12 @@ def price_cart_lines(cart):
                 "bundle": item.bundle,
                 "quantity": item.quantity,
                 "unit_price": unit_price,
+                "original_price": (
+                    Decimal(effective["original_price"])
+                    if effective["original_price"] is not None
+                    else None
+                ),
+                "discount_percent": effective["discount_percent"],
                 "line_total": line_total,
             }
         )

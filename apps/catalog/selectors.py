@@ -203,7 +203,7 @@ def order_by_popularity(queryset):
             "view_events",
             filter=Q(view_events__created_at__gte=since),
         )
-    ).order_by("-view_count", "-review_count", "-created_at")
+    ).order_by("-view_count", "-review_count", "-created_at", "-id")
 
 
 def _related_product_candidates(product):

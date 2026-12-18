@@ -50,6 +50,36 @@ def get_site_config():
             "business_registration_number": obj.business_registration_number,
             "physical_address": obj.physical_address,
             "return_policy_text": obj.return_policy_text,
+            "return_policy_category": obj.return_policy_category,
+            "return_policy_days": obj.return_policy_days,
+            "return_policy_method": obj.return_policy_method,
+            "return_policy_fees": obj.return_policy_fees,
+            "return_policy_fee_payer": obj.return_policy_fee_payer,
+            "return_policy_fee_amount": (
+                str(obj.return_policy_fee_amount)
+                if obj.return_policy_fee_amount is not None
+                else None
+            ),
+            "return_policy_country": obj.return_policy_country,
+            "return_policy_summary": obj.return_policy_summary,
+            "shipping_nairobi_mode": obj.shipping_nairobi_mode,
+            "shipping_nairobi_rate": (
+                str(obj.shipping_nairobi_rate)
+                if obj.shipping_nairobi_rate is not None
+                else None
+            ),
+            "shipping_rest_of_kenya_mode": obj.shipping_rest_of_kenya_mode,
+            "shipping_rest_of_kenya_rate": (
+                str(obj.shipping_rest_of_kenya_rate)
+                if obj.shipping_rest_of_kenya_rate is not None
+                else None
+            ),
+            "shipping_handling_days_min": obj.shipping_handling_days_min,
+            "shipping_handling_days_max": obj.shipping_handling_days_max,
+            "shipping_transit_days_min": obj.shipping_transit_days_min,
+            "shipping_transit_days_max": obj.shipping_transit_days_max,
+            "shipping_destination_country": obj.shipping_destination_country,
+            "shipping_policy_summary": obj.shipping_policy_summary,
             "cooling_off_period_days": obj.cooling_off_period_days,
             "standard_vat_rate": obj.standard_vat_rate,
         }

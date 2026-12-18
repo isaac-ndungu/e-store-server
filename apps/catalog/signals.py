@@ -20,20 +20,24 @@ from django.dispatch import receiver
 
 from apps.catalog import cache as catalog_cache
 from apps.catalog.models import (
+    Brand,
     Category,
     FacetDefinition,
     Product,
     ProductFAQ,
     ProductImage,
 )
+from apps.catalog.search import update_product_search_vector
 from apps.catalog.tasks import schedule_storefront_product_revalidation
 
 
 @receiver(post_save, sender=Category)
 def on_category_saved(sender, instance, **kwargs):
-    """Invalidate cached category and product-list reads on category change."""
+    """Invalidate cached category/product-list reads and refresh product vectors."""
     catalog_cache.bump_category_generation()
     catalog_cache.bump_product_list_generation()
+    for product in instance.products.select_related("brand", "category").all():
+        update_product_search_vector(product)
 
 
 @receiver(post_delete, sender=Category)
@@ -43,16 +47,32 @@ def on_category_deleted(sender, instance, **kwargs):
     catalog_cache.bump_product_list_generation()
 
 
+@receiver(post_save, sender=Brand)
+def on_brand_saved(sender, instance, **kwargs):
+    """Invalidate cached product-list reads and refresh brand product vectors."""
+    catalog_cache.bump_product_list_generation()
+    for product in instance.products.select_related("brand", "category").all():
+        update_product_search_vector(product)
+
+
+@receiver(post_delete, sender=Brand)
+def on_brand_deleted(sender, instance, **kwargs):
+    """Invalidate cached product-list reads when a brand is deleted."""
+    catalog_cache.bump_product_list_generation()
+
+
 @receiver(post_save, sender=Product)
 def on_product_saved(sender, instance, **kwargs):
-    """Invalidate cached category, facet, and product-list reads on change.
+    """Invalidate cached reads, refresh search vector, and schedule revalidation.
 
     A product's category, active flag, or deletion alters one or more
     categories' product counts and can change facet aggregates.
     """
+    update_product_search_vector(instance)
     catalog_cache.bump_category_generation()
     catalog_cache.bump_facet_generation()
     catalog_cache.bump_product_list_generation()
+    schedule_storefront_product_revalidation(instance.pk)
 
 
 @receiver(post_delete, sender=Product)

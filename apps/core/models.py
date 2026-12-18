@@ -51,6 +51,30 @@ class SiteConfig(models.Model):
     enforce that.
     """
 
+    RETURN_POLICY_CATEGORY_CHOICES = (
+        ("finite_window", "Finite return window"),
+        ("not_permitted", "Returns not permitted"),
+        ("unlimited", "Unlimited return window"),
+    )
+    RETURN_METHOD_CHOICES = (
+        ("return_by_mail", "Return by mail"),
+        ("return_in_store", "Return in store"),
+        ("return_at_kiosk", "Return at kiosk"),
+    )
+    RETURN_FEE_CHOICES = (
+        ("free_return", "Free returns"),
+        ("return_shipping_fees", "Merchant charges return shipping"),
+        ("return_fees_customer_responsibility", "Customer pays return shipping"),
+    )
+    RETURN_FEE_PAYER_CHOICES = (
+        ("merchant", "Merchant"),
+        ("customer", "Customer"),
+    )
+    SHIPPING_RATE_MODE_CHOICES = (
+        ("free", "Free"),
+        ("flat", "Flat rate"),
+    )
+
     site_name = models.CharField(max_length=255, default="My Store")
     tagline = models.CharField(max_length=255, blank=True)
     domain = models.CharField(max_length=255, blank=True)
@@ -109,6 +133,116 @@ class SiteConfig(models.Model):
     business_registration_number = models.CharField(max_length=50, blank=True)
     physical_address = models.TextField(blank=True)
     return_policy_text = models.TextField(blank=True)
+    return_policy_category = models.CharField(
+        max_length=20,
+        choices=RETURN_POLICY_CATEGORY_CHOICES,
+        blank=True,
+        default="",
+        help_text="Return window type. Leave blank to omit return policy markup.",
+    )
+    return_policy_days = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Days allowed for a finite return window.",
+    )
+    return_policy_method = models.CharField(
+        max_length=20,
+        choices=RETURN_METHOD_CHOICES,
+        blank=True,
+        default="",
+        help_text="How customers return an item.",
+    )
+    return_policy_fees = models.CharField(
+        max_length=40,
+        choices=RETURN_FEE_CHOICES,
+        blank=True,
+        default="",
+        help_text="Who carries the return shipping cost.",
+    )
+    return_policy_fee_payer = models.CharField(
+        max_length=20,
+        choices=RETURN_FEE_PAYER_CHOICES,
+        blank=True,
+        default="",
+        help_text="Party paying any return fee.",
+    )
+    return_policy_fee_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Return fee in KES, when the customer pays a fixed amount.",
+    )
+    return_policy_country = models.CharField(
+        max_length=2,
+        blank=True,
+        default="",
+        help_text="ISO 3166-1 alpha-2 country the return policy applies to.",
+    )
+    return_policy_summary = models.TextField(
+        blank=True,
+        default="",
+        help_text="Plain-language return policy summary shown on the returns page.",
+    )
+    shipping_nairobi_mode = models.CharField(
+        max_length=10,
+        choices=SHIPPING_RATE_MODE_CHOICES,
+        blank=True,
+        default="",
+        help_text="Free or flat-rate delivery within Nairobi.",
+    )
+    shipping_nairobi_rate = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Flat delivery rate in KES within Nairobi.",
+    )
+    shipping_rest_of_kenya_mode = models.CharField(
+        max_length=10,
+        choices=SHIPPING_RATE_MODE_CHOICES,
+        blank=True,
+        default="",
+        help_text="Free or flat-rate delivery in the rest of Kenya.",
+    )
+    shipping_rest_of_kenya_rate = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Flat delivery rate in KES for the rest of Kenya.",
+    )
+    shipping_handling_days_min = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Minimum dispatch days after an order is confirmed.",
+    )
+    shipping_handling_days_max = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Maximum dispatch days after an order is confirmed.",
+    )
+    shipping_transit_days_min = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Minimum delivery days after dispatch.",
+    )
+    shipping_transit_days_max = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Maximum delivery days after dispatch.",
+    )
+    shipping_destination_country = models.CharField(
+        max_length=2,
+        blank=True,
+        default="",
+        help_text="ISO 3166-1 alpha-2 destination country for delivery.",
+    )
+    shipping_policy_summary = models.TextField(
+        blank=True,
+        default="",
+        help_text="Plain-language delivery policy summary shown on the delivery page.",
+    )
     cooling_off_period_days = models.PositiveIntegerField(default=7)
     standard_vat_rate = models.DecimalField(
         max_digits=5, decimal_places=2, default=16.00

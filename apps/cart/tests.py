@@ -171,6 +171,22 @@ class CartAddTests(APITestCase):
         self.assertEqual(line["bundle_id"], bundle.pk)
         self.assertEqual(line["bundle_name"], "Starter Pack")
 
+    def test_cart_uses_effective_price_and_ignores_compare_at_for_totals(self):
+        """Cart lines expose original_price/discount_percent while charging effective."""
+        self.product.price = Decimal("4000.00")
+        self.product.compare_at_price = Decimal("5000.00")
+        self.product.save()
+        response = self.client.post(
+            ITEMS_URL, {"product_id": self.product.pk, "quantity": 2}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        line = response.data["items"][0]
+        self.assertEqual(line["unit_price"], "4000.00")
+        self.assertEqual(line["original_price"], "5000.00")
+        self.assertEqual(line["discount_percent"], 20)
+        self.assertEqual(line["line_total"], "8000.00")
+        self.assertEqual(response.data["subtotal"], "8000.00")
+
 
 class CartUpdateTests(APITestCase):
     """Exercises quantity updates and removal."""
