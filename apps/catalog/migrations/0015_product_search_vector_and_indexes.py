@@ -8,49 +8,63 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('catalog', '0014_category_hidden_trust_badges_and_more'),
+        ("catalog", "0014_category_hidden_trust_badges_and_more"),
     ]
 
     operations = [
         migrations.AlterModelOptions(
-            name='product',
-            options={'ordering': ['-created_at', '-id']},
+            name="product",
+            options={"ordering": ["-created_at", "-id"]},
         ),
         migrations.AddField(
-            model_name='product',
-            name='search_vector',
-            field=django.contrib.postgres.search.SearchVectorField(blank=True, null=True),
+            model_name="product",
+            name="search_vector",
+            field=django.contrib.postgres.search.SearchVectorField(
+                blank=True, null=True
+            ),
         ),
         migrations.AddIndex(
-            model_name='brand',
-            index=django.contrib.postgres.indexes.GinIndex(fields=['name'], name='brand_name_trgm_idx', opclasses=['gin_trgm_ops']),
+            model_name="brand",
+            index=django.contrib.postgres.indexes.GinIndex(
+                fields=["name"], name="brand_name_trgm_idx", opclasses=["gin_trgm_ops"]
+            ),
         ),
         migrations.AddIndex(
-            model_name='category',
-            index=django.contrib.postgres.indexes.GinIndex(fields=['name'], name='cat_name_trgm_idx', opclasses=['gin_trgm_ops']),
+            model_name="category",
+            index=django.contrib.postgres.indexes.GinIndex(
+                fields=["name"], name="cat_name_trgm_idx", opclasses=["gin_trgm_ops"]
+            ),
         ),
         migrations.AddIndex(
-            model_name='product',
-            index=django.contrib.postgres.indexes.GinIndex(fields=['search_vector'], name='prod_search_vec_gin_idx'),
+            model_name="product",
+            index=django.contrib.postgres.indexes.GinIndex(
+                fields=["search_vector"], name="prod_search_vec_gin_idx"
+            ),
         ),
         migrations.AddIndex(
-            model_name='product',
-            index=django.contrib.postgres.indexes.GinIndex(fields=['manufacturer_model_number'], name='prod_model_num_trgm_idx', opclasses=['gin_trgm_ops']),
+            model_name="product",
+            index=django.contrib.postgres.indexes.GinIndex(
+                fields=["manufacturer_model_number"],
+                name="prod_model_num_trgm_idx",
+                opclasses=["gin_trgm_ops"],
+            ),
         ),
         migrations.AddIndex(
-            model_name='product',
-            index=models.Index(fields=['supplier_sku'], name='prod_supplier_sku_idx'),
+            model_name="product",
+            index=models.Index(fields=["supplier_sku"], name="prod_supplier_sku_idx"),
         ),
         migrations.AddIndex(
-            model_name='product',
-            index=models.Index(fields=['barcode'], name='prod_barcode_idx'),
+            model_name="product",
+            index=models.Index(fields=["barcode"], name="prod_barcode_idx"),
         ),
         migrations.AddIndex(
-            model_name='product',
-            index=models.Index(fields=['gtin'], name='prod_gtin_idx'),
+            model_name="product",
+            index=models.Index(fields=["gtin"], name="prod_gtin_idx"),
         ),
         migrations.AddIndex(
-            model_name='product',
-            index=models.Index(fields=['manufacturer_model_number'], name='prod_model_num_idx'),
+            model_name="product",
+            index=models.Index(
+                fields=["manufacturer_model_number"], name="prod_model_num_idx"
+            ),
         ),
     ]

@@ -3232,7 +3232,7 @@ class AdminProductMultiSectionPatchTests(APITestCase):
         for suffix, order in orders:
             payloads = self._section_payloads(suffix)
             seen_keys = {}
-            for section_name, body in payloads.items():
+            for body in payloads.values():
                 for key in body:
                     seen_keys[key] = seen_keys.get(key, 0) + 1
             for key, count in seen_keys.items():
